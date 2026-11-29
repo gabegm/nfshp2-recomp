@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 allowed = {
+    'launcher/check_package.py',
     'scripts/build_state.py',
     'scripts/setup_inventory.py',
     'patches/windows-wheel-opt-in.patch',

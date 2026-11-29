@@ -536,10 +536,12 @@ class Installation:
         files.extend(self.root / "scripts" / name for name in (
             "apply-runtime-patches.py", "fetch-widescreen.py", "fetch-cheat.py", "multilanguage.py", "build_state.py"))
         # The active build recipe excludes configuration and launch functions.
-        module = ast.parse((self.root / "scripts/nfshp2.py").read_bytes())
+        source = (self.root / "scripts/nfshp2.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
         cls = next(node for node in module.body if isinstance(node, ast.ClassDef) and node.name == "Installation")
-        recipe = ast.dump(ast.Module(body=[member for member in cls.body if getattr(member, "name", "") in (
-            "build", "patch_args", "prepare_dependencies", "windows_tools", "bind_disc")], type_ignores=[]))
+        methods = {"build", "patch_args", "prepare_dependencies", "windows_tools", "bind_disc"}
+        recipe = "\n".join(ast.get_source_segment(source, member) for member in cls.body
+                           if getattr(member, "name", "") in methods)
         runner = self.executable(settings)
         return {
             "schema": 2, "disc": self.disc_identity(image), "revision": REVISION,

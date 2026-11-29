@@ -41,8 +41,15 @@ def main():
             window.inspect(setup.data / "missing disc é.iso")
 
             def smoke_result():
-                if window.process is None:
-                    app.exit(0 if "unpacked PS2 .iso" in (window.operation_error or "") else 1)
+                if window.process is not None:
+                    return
+                message = window.operation_error or ""
+                if window.action == "inspect" and "unpacked PS2 .iso" in message:
+                    window.start("build")
+                elif window.action == "build" and "Choose and validate an ISO" in message:
+                    app.exit(0)
+                else:
+                    app.exit(1)
 
             timer = QTimer()
             timer.timeout.connect(smoke_result)

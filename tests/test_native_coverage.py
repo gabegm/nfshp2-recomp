@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+import os
 import unittest
 spec=importlib.util.spec_from_file_location('coverage',Path(__file__).resolve().parents[1]/'scripts/analyze-native-coverage.py')
 c=importlib.util.module_from_spec(spec);spec.loader.exec_module(c)
@@ -60,6 +61,7 @@ int main(){
             run=subprocess.run([str(folder/'test')],capture_output=True,text=True,timeout=10)
             self.assertEqual(run.returncode,0,run.stderr)
 
+    @unittest.skipIf(os.name == "nt", "Historical renderer diagnostic linker test uses Linux compiler paths.")
     def test_diagnostic_link_reuses_objects_without_mutating_normal_output(self):
         import importlib.util
         script=Path(__file__).resolve().parents[1]/'scripts/build-native-coverage.py'

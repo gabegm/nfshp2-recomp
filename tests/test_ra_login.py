@@ -23,6 +23,7 @@ class Response:
         return False
 
 
+@unittest.skipIf(os.name == "nt", "RetroAchievements and private POSIX file modes are supported on Linux.")
 class LoginTests(unittest.TestCase):
     def test_login_saves_only_token_with_private_permissions(self):
         path = Path(__file__).resolve().parents[1] / 'scripts/ra-login.py'

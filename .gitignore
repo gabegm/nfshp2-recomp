@@ -136,3 +136,6 @@
 !/patches/windows-wheel-opt-in.patch
 !/launcher/inventory.py
 !/tests/test_stabilisation.py
+
+# Native CI package validation source.
+!/launcher/check_package.py

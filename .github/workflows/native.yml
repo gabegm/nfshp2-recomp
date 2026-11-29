@@ -1,48 +1,93 @@
-name: Native setup checks
-on: [push, pull_request, workflow_dispatch]
+name: Cross-platform CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
+  validate:
+    timeout-minutes: 60
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python scripts/check-public-files.py
-      - run: python -m unittest discover -s tests -p 'test_installation.py'
-      - if: runner.os == 'Windows'
-        run: python scripts/test-native-install.py
-
-  launcher:
-    strategy:
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
-    runs-on: ${{ matrix.os }}
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: windows-2025
+            platform: windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     env:
+      PYTHONUTF8: '1'
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          python-version: '3.13'
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13.12'
+          architecture: x64
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxcb-cursor0
-      - run: python -m pip install -r launcher/requirements.txt
-      - run: python -m unittest discover -s tests -p 'test_launcher.py'
-      - run: python launcher/main.py --smoke-test
-      - run: python launcher/package.py --output "${{ runner.temp }}/launcher-dist"
-      - if: runner.os == 'Linux'
+        name: Install Linux host dependencies
         run: |
-          tar -xf "${{ runner.temp }}/launcher-dist/NFSHP2-Launcher-Linux-x64.tar.gz" -C "${{ runner.temp }}/launcher-dist"
-          "${{ runner.temp }}/launcher-dist/NFSHP2-Launcher/NFSHP2-Launcher" --smoke-test
-      - if: runner.os == 'Windows'
+          sudo apt-get update
+          sudo apt-get install -y clang-18 libc++-18-dev libc++abi-18-dev cmake ninja-build libsdl2-dev libx11-dev libegl1 libopengl0 libxcb-cursor0
+          echo 'CXX=clang++-18' >> "$GITHUB_ENV"
+      - name: Install verified GUI wheels
         run: |
-          $dist = Join-Path $env:RUNNER_TEMP launcher-dist
-          Expand-Archive (Join-Path $dist NFSHP2-Launcher-Windows-x64.zip) $dist
-          $launcher = Join-Path $dist NFSHP2-Launcher/NFSHP2-Launcher.exe
-          $process = Start-Process -FilePath $launcher -ArgumentList '--smoke-test' -Wait -PassThru
-          exit $process.ExitCode
+          python -m pip install --only-binary=:all: --require-hashes -r launcher/requirements.txt
+      - name: Check publication policy and run unit tests
+        run: |
+          set -o pipefail
+          mkdir -p ci-output/reports
+          python scripts/check-public-files.py
+          python -m unittest discover -s tests -v 2>&1 | tee ci-output/reports/unittest.log
+      - name: Test native build, launch, cancellation, and controllers with a synthetic disc
+        run: |
+          set -o pipefail
+          python scripts/test-native-install.py 2>&1 | tee ci-output/reports/native.log
+      - id: package
+        name: Validate the native portable archive and packaged worker
+        run: |
+          set -o pipefail
+          python launcher/check_package.py --output ci-output/package 2>&1 | tee ci-output/reports/package.log
+      - name: Recheck the publication allowlist
+        run: python scripts/check-public-files.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        name: Upload test reports and inventories
+        with:
+          name: reports-${{ matrix.platform }}
+          path: |
+            ci-output/reports/*.log
+            ci-output/package/component-inventory.json
+            ci-output/package/THIRD_PARTY_NOTICES.txt
+            ci-output/package/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        name: Upload the redistribution-reviewed launcher
+        if: steps.package.outputs.approved == 'true'
+        with:
+          name: launcher-${{ matrix.platform }}
+          path: |
+            ci-output/package/*.zip
+            ci-output/package/*.tar.gz
+            ci-output/package/component-inventory.json
+            ci-output/package/THIRD_PARTY_NOTICES.txt
+            ci-output/package/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

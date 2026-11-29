@@ -134,6 +134,40 @@ new profile is built. Check controller disconnect/reconnect, a short race,
 and memory card persistence after quitting. Repeat on native Windows with
 both Direct3D 12 and Vulkan, and on the target Steam Deck hardware.
 
+### Continuous integration
+
+Cross-platform CI runs on branch pushes, pull requests into `main`, and
+manual dispatch. It runs on Ubuntu 24.04 x86-64 and Windows Server 2025
+x86-64 with Python 3.13.12. A newer run supersedes earlier validation for
+the same event and ref. Ubuntu 24.04 is the package build baseline
+(glibc 2.39). Compatibility with older Linux userspace is unverified.
+
+Both jobs run the applicable unit suite, exercise native setup with an
+original synthetic disc, and smoke-test the extracted launcher with Qt
+offscreen. The Windows test starts from a controlled PATH and uses CJK
+characters and spaces in the setup and ISO paths. It checks cross-volume
+copying when a second writable volume is available. The managed launch
+test exercises the native executable and its argument handling. Virtual
+controller tests run separately from the disc fixture.
+
+From a Python 3.13 environment with the host build requirements and the
+GUI wheels from `launcher/requirements.txt`, the equivalent commands are:
+
+```sh
+python -m unittest discover -s tests -v
+python scripts/test-native-install.py
+python launcher/check_package.py --output dist
+```
+
+Open the successful run in the GitHub **Actions** tab and download
+`reports-linux-x86_64` or `reports-windows-x86_64` for the test logs, inventory,
+notices, and checksums. Matching `launcher-*` archives are available as
+14-day workflow artifacts once their exact bundled components pass
+redistribution review. CI creates no GitHub Release on branch pushes
+or pull requests. Native file dialogs, GPU rendering, physical wheel
+behaviour, real saves, and gameplay require desktop or hardware testing
+with a user-provided disc.
+
 ### Windows build and play
 
 Install or unpack [Python 3.10+](https://www.python.org/downloads/windows/)

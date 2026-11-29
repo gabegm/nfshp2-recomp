@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import struct
+import os
 import tempfile
 import unittest
 
@@ -58,12 +59,16 @@ class GifPacketTests(unittest.TestCase):
         result = helper.decode_packet(tag(1, [14]) + struct.pack('<QQ', 0, 5))
         self.assertFalse(result['mesh_complete'])
 
+    @unittest.skipIf(os.name == "nt", "Historical renderer packet tool uses POSIX symlink semantics.")
     def test_capture_path_cannot_escape_or_follow_a_symlink(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             for name in ('../packet.gif', '/tmp/packet.gif', ''):
                 with self.assertRaises(helper.PacketError):helper.capture_file(root, name)
-            (root/'link').symlink_to(root/'target')
+            try:
+                (root/'link').symlink_to(root/'target')
+            except OSError as error:
+                self.skipTest(f"Host cannot create file symlinks: {error}")
             with self.assertRaises(helper.PacketError):helper.capture_file(root, 'link')
 
     def test_manifest_aggregates_whole_calls_and_checks_packet_lengths(self):

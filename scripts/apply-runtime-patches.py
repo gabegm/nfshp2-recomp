@@ -86,6 +86,7 @@ def apply_series(upstream, patches, *, verify=False, write=True):
     with tempfile.TemporaryDirectory(prefix='runtime-patches-', dir=upstream.parent) as folder:
         staging = Path(folder)
         git(staging, 'init', '-q')
+        git(staging, 'config', '--local', 'core.autocrlf', 'false')
         if verify:
             changed_paths = set(git(upstream, 'diff', '--no-ext-diff', '--name-only', '-z', 'HEAD').stdout.decode().split('\0'))
             untracked = git(upstream, 'ls-files', '--others', '--exclude-standard', '-z').stdout

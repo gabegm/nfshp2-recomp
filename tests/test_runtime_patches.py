@@ -68,7 +68,10 @@ class RuntimePatchTests(unittest.TestCase):
         self.source.unlink()
         outside = self.root / 'outside'
         outside.write_text(self.base)
-        self.source.symlink_to(outside)
+        try:
+            self.source.symlink_to(outside)
+        except OSError as error:
+            self.skipTest(f"Host cannot create file symlinks: {error}")
         with self.assertRaises(ValueError):
             patcher.apply_series(self.upstream, [self.p1])
         self.assertEqual(outside.read_text(), self.base)

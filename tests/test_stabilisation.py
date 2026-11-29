@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 import subprocess
+from queue import Queue
+import threading
 import sys
 import tempfile
 import unittest
@@ -194,6 +196,39 @@ class SupervisionTests(unittest.TestCase):
             self.assertEqual(child.stdout.readline(), b"ready\n")
             self.assertEqual(child.communicate(timeout=5)[0], b"")
             self.assertEqual(child.returncode, -9)
+
+
+class ParentDeathTests(unittest.TestCase):
+    def test_workers_release_output_after_unexpected_parent_exit(self):
+        worker_script = """import os, sys
+sys.path[:0] = sys.argv[1:]
+from worker import Supervision, windows_process_tree
+if os.name == 'nt':
+    windows_process_tree()
+else:
+    os.setsid()
+print('worker-ready', flush=True)
+Supervision(sys.stdin.buffer).watch()
+"""
+        parent_script = """import subprocess, sys, time
+child = subprocess.Popen([sys.executable, '-c', sys.argv[1], *sys.argv[2:]], stdin=subprocess.PIPE)
+time.sleep(30)
+"""
+        with subprocess.Popen(
+            [sys.executable, "-c", parent_script, worker_script, str(ROOT / "scripts"), str(ROOT / "launcher")],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as parent:
+            ready = Queue()
+            reader = threading.Thread(target=lambda: ready.put(parent.stdout.readline()), daemon=True)
+            reader.start()
+            try:
+                self.assertEqual(ready.get(timeout=10).rstrip(b"\r\n"), b"worker-ready")
+            finally:
+                parent.kill()
+            # The descendant inherits the output pipe. EOF proves it exited after
+            # the parent was killed, rather than merely surviving in its session.
+            output, error = parent.communicate(timeout=8)
+            self.assertEqual((output, error), (b"", b""))
 
 
 if __name__ == "__main__":
