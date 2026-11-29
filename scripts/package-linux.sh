@@ -21,12 +21,13 @@ chmod 0755 "$stage"
 mkdir -p "$stage/scripts" "$stage/patches" "$stage/src"
 install -m 0755 "$root/scripts/nfshp2-launcher" "$stage/nfshp2-launcher"
 cp "$root/README.md" "$root/LICENSE" "$root/recomplauncher.json" "$stage/"
-for file in build.sh play.sh ra-login.py fetch-widescreen.py fetch-cheat.py multilanguage.py nointro.py apply-runtime-patches.py; do
+for file in build.sh play.sh nfshp2.py ra-login.py fetch-widescreen.py fetch-cheat.py multilanguage.py nointro.py apply-runtime-patches.py; do
   cp "$root/scripts/$file" "$stage/scripts/"
 done
-for file in runtime-compatibility.patch controller-input.patch controller-menu.patch controller-menu-input.patch controller-disconnect.patch retroachievements.patch retroachievements-state.patch wheel-input.patch; do
+for file in runtime-compatibility.patch controller-input.patch controller-menu.patch controller-menu-input.patch controller-disconnect.patch retroachievements.patch retroachievements-state.patch wheel-input.patch runtime-data-directory.patch; do
   cp "$root/patches/$file" "$stage/patches/"
 done
+cp "$root/patches/LICENSE.upstream" "$stage/patches/"
 cp "$root/src/retroachievements.cpp" "$root/src/retroachievements.hpp" "$stage/src/"
 mkdir -p "$(dirname "$output")"
 tar -C "$stage" -czf "$output" .

@@ -4,6 +4,13 @@ import subprocess
 import sys
 
 allowed = {
+    '.github/workflows/native.yml',
+    'scripts/nfshp2.py',
+    'scripts/build.cmd',
+    'scripts/play.cmd',
+    'scripts/test-native-install.py',
+    'tests/test_installation.py',
+    'patches/runtime-data-directory.patch',
     'recomplauncher.json',
     'scripts/package-linux.sh',
     'scripts/nfshp2-launcher',

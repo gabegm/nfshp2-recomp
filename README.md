@@ -8,13 +8,54 @@ several-minute race; a full playthrough and other disc revisions remain unverifi
 
 ## Supported builds
 
-This setup supports a locally built **Linux x86_64** runner. It has been built
-and launched on Fedora/Aurora Linux. The RetroAchievements integration is
-compiled on Linux only. Steam Deck uses Linux, but this setup has not been
-verified on Steam Deck hardware. Windows and macOS builds are not supported by
-these setup scripts. Linux releases contain an executable launcher, setup
-scripts, and patches. You supply your own PS2 disc image and build the runner
-locally. No game data or prebuilt game executable is distributed.
+This setup targets locally built **Linux x86-64** and **Windows 10/11
+x86-64** runners. Linux has been tested on Fedora-based systems. Steam Deck
+desktop mode uses the Linux instructions. macOS is outside the scope of this
+setup. You supply your own PS2 disc image and build the runner locally.
+
+### Windows build and play
+
+Install or unpack [Python 3.10+](https://www.python.org/downloads/windows/)
+for your account. Use PowerShell from the setup directory:
+
+```powershell
+.\scripts\build.cmd "D:\PS2 images\Need for Speed Hot Pursuit 2.iso" --no-explore
+.\scripts\play.cmd
+```
+
+The equivalent entry points are `py -3 scripts/nfshp2.py build ...` and
+`py -3 scripts/nfshp2.py play ...`. Profile flags work the same as on Linux.
+Use the same flags when building and playing or set the corresponding profile
+in `play.conf`. First setup needs network access and several GB of writable
+storage. The pinned upstream portable script provisions llvm-mingw (UCRT),
+CMake, Ninja, Python, MinGit and BusyBox. Upstream setup fetches SDL2,
+wgpu-native, and, when available, Microsoft's DXC shader compiler. This flow
+runs with a normal Windows user account and uses native Windows executables.
+
+Data defaults to `%LOCALAPPDATA%\NFSHP2 Recomp` on Windows. An existing
+`.local` next to the setup scripts takes precedence. Set `NFSHP2_DATA` to
+choose a different private folder. The compiled `ps2run.exe`, SDL2 DLL and
+optional DXC DLLs are in
+`ps2-native-recomp\build\native-<profile>` under that folder. Use the play
+command so the runner can find its profile, memory card and live compiler.
+The original ISO stays where you selected it. The setup uses a hardlink when
+available and makes a local copy when the filesystems cannot share hardlinks.
+
+Windows uses upstream's default Direct3D 12 renderer with Vulkan fallback.
+Use `PS2_GPU_BACKEND = vulkan` or `PS2_GPU_BACKEND = dx12` in `play.conf` to
+force a backend. An explicit choice requires the corresponding driver.
+Linux continues to use Vulkan by default. If shader compilation fails on
+Direct3D 12, check your driver or try Vulkan. If tools fail to unpack or
+Windows reports an overly long path, set `NFSHP2_DATA` to a shorter writable
+folder, then retry. If the wrong Python opens the Microsoft Store, use an
+installed interpreter explicitly.
+
+RetroAchievements is Linux-only. Its runtime uses POSIX process and signal
+APIs to send requests privately through curl. Standard SDL2 gamepads share
+the same input implementation. The bundled G29/G923 maps are based on Linux
+axis layouts and lack native Windows hardware validation. A custom SDL map
+can override them. The old renderer and profiler experiments remain separate
+from the supported build on both platforms.
 
 ### Linux release launcher
 
@@ -44,7 +85,7 @@ run `bash scripts/play.sh --ra-login` in the extracted folder.
 
 ## Build locally
 
-Linux prerequisites: Git, Python 3, CMake, Ninja, Clang with C++20
+Linux prerequisites: Git, Python 3.10+, CMake, Ninja, Clang with C++20
 `<format>` support, SDL2 and X11 development headers, curl, unzip and a Vulkan
 driver. On Fedora, the relevant packages are `SDL2-devel` and `libX11-devel`.
 
@@ -61,8 +102,10 @@ bash scripts/build.sh "/absolute/path/to/Need for Speed Hot Pursuit 2.iso"
 ```
 
 The script uses upstream revision `998cbc152292d63a8d93c21bb449c5c8103f12ff`.
-Upstream downloads wgpu-native during setup. All upstream files, extracted game
-data, generated C++, binaries and exploration output stay under `.local/`.
+Upstream downloads wgpu-native during setup. Linux stores the upstream files,
+extracted game data, generated C++, binaries and exploration output under
+`.local/` by default. `NFSHP2_DATA` selects a different writable location on
+either platform.
 From this directory run `bash scripts/play.sh` (F1 shows controls).
 Additional upstream port options can follow the image path, for example
 `--frames 600 --rounds 2`. `PS2_JOBS=4` controls game compilation concurrency.
@@ -356,6 +399,11 @@ inspect the newest `ps2run_*.log` in the active profile's `logs/` directory.
 The `[hitch]` lines time rendering, presenting, disc reads and other steps.
 Remove the setting after collecting the log.
 
+The Windows CI job builds and starts the patched runner using a synthetic ISO.
+It requires no game assets and publishes no build artifacts. Windows game,
+graphics, controller and memory card behaviour still require testing on native
+Windows hardware.
+
 Run the setup tests with:
 
 ```sh
@@ -381,7 +429,7 @@ python3 scripts/check-public-files.py
 git diff --cached
 ```
 
-The checker examines tracked filenames, not their contents or previous commits.
+The checker examines tracked filenames. Review contents and previous commits separately.
 Keep upstream copyright and license notices with any upstream code you redistribute.
 The patch includes small amounts of upstream context under the MIT license;
 its notice is in `patches/LICENSE.upstream`. No game source is included.

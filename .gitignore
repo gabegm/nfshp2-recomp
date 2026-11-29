@@ -105,3 +105,16 @@
 !/tools/play-gs-smoke/CMakeLists.txt
 !/tools/play-gs-smoke/main.cpp
 !/tools/play-gs-smoke/README.md
+
+# Native setup entry points and asset-free validation.
+!/scripts/nfshp2.py
+!/scripts/build.cmd
+!/scripts/play.cmd
+!/scripts/test-native-install.py
+!/tests/test_installation.py
+!/patches/runtime-data-directory.patch
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/native.yml

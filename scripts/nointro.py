@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generate private, boot-only patches for the verified US startup movies."""
 import hashlib
+import os
 from pathlib import Path
 import struct
 import sys
@@ -50,7 +51,8 @@ def main():
     addresses = startup_paths(data)
     if len(addresses) != 11:
         sys.exit('Unexpected startup movie layout; refusing to generate patches.')
-    target = Path(__file__).resolve().parents[1] / '.local/nointro/SLUS-20362.txt'
+    local = Path(os.environ.get('NFSHP2_DATA', Path(__file__).resolve().parents[1] / '.local'))
+    target = local / 'nointro' / 'SLUS-20362.txt'
     target.parent.mkdir(parents=True, exist_ok=True)
     # Empty only these paths at boot. No game instructions or movie data are copied.
     content = ''.join(f'0 {address:08X} 1 0\n' for address in addresses)

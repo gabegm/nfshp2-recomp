@@ -1,0 +1,13 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -706,6 +706,9 @@
+             enable_language(C)
+             set(NFSHP2_ROOT "$ENV{NFSHP2_REPO_ROOT}")
+             set(RCHEEVOS_ROOT "${NFSHP2_ROOT}/.local/rcheevos")
++            if(DEFINED ENV{NFSHP2_DATA})
++                set(RCHEEVOS_ROOT "$ENV{NFSHP2_DATA}/rcheevos")
++            endif()
+             file(GLOB RACHEEVOS_SOURCES CONFIGURE_DEPENDS
+                 "${RCHEEVOS_ROOT}/src/*.c" "${RCHEEVOS_ROOT}/src/rapi/*.c"
+                 "${RCHEEVOS_ROOT}/src/rcheevos/*.c" "${RCHEEVOS_ROOT}/src/rhash/*.c")

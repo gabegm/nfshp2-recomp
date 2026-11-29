@@ -18,7 +18,8 @@ def main():
     if len(sys.argv) != 2:
         sys.exit('Usage: python3 scripts/fetch-widescreen.py /path/to/disc.iso')
     root = Path(__file__).resolve().parents[1]
-    source = Path(os.environ.get('NFSHP2_UPSTREAM', root / '.local/ps2-native-recomp')) / 'scripts/pnach.py'
+    local = Path(os.environ.get('NFSHP2_DATA', root / '.local'))
+    source = Path(os.environ.get('NFSHP2_UPSTREAM', local / 'ps2-native-recomp')) / 'scripts/pnach.py'
     spec = importlib.util.spec_from_file_location('upstream_pnach', source)
     pnach = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pnach)
@@ -26,7 +27,7 @@ def main():
     if serial != 'SLUS-20362' or hashlib.sha256(data).hexdigest() != ELF_SHA256:
         sys.exit('Community patches currently support only the verified US SLUS-20362 executable. '
                  'The PAL release can share its CRC, so CRC alone is insufficient.')
-    target = root / '.local/widescreen' / NAME
+    target = local / 'widescreen' / NAME
     if target.exists():
         patch = target.read_bytes()
     else:

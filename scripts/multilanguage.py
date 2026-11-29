@@ -26,7 +26,8 @@ def main():
     if len(sys.argv) != 2:
         sys.exit('Usage: python3 scripts/multilanguage.py /path/to/disc.iso')
     root = Path(__file__).resolve().parents[1]
-    source = Path(os.environ.get('NFSHP2_UPSTREAM', root / '.local/ps2-native-recomp')) / 'scripts/pnach.py'
+    local = Path(os.environ.get('NFSHP2_DATA', root / '.local'))
+    source = Path(os.environ.get('NFSHP2_UPSTREAM', local / 'ps2-native-recomp')) / 'scripts/pnach.py'
     spec = importlib.util.spec_from_file_location('upstream_pnach', source)
     pnach = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pnach)
@@ -39,7 +40,7 @@ def main():
         # the exact original bytes without publishing them in this setup.
         if struct.unpack_from('<I', data, offset)[0] >> 26 != 3:
             sys.exit(f'Expected a call at {address:08X}; refusing to patch.')
-    target = root / '.local/multilanguage/SLUS-20362_1D2818AF.pnach'
+    target = local / 'multilanguage' / 'SLUS-20362_1D2818AF.pnach'
     target.parent.mkdir(parents=True, exist_ok=True)
     content = ('gametitle=Need for Speed - Hot Pursuit 2 (USA)\n'
                '// Language-menu unlock by Felixthecat1970, shared in issue #1.\n'

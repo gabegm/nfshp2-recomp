@@ -87,7 +87,8 @@ class LauncherTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         scripts = self.root / 'scripts'
         scripts.mkdir()
-        shutil.copy2(Path(__file__).resolve().parents[1] / 'scripts/play.sh', scripts / 'play.sh')
+        for name in ('play.sh', 'nfshp2.py'):
+            shutil.copy2(Path(__file__).resolve().parents[1] / 'scripts' / name, scripts / name)
         (scripts / 'nointro.py').write_text(
             'from pathlib import Path\nimport sys\n'
             'root=Path(__file__).resolve().parents[1]\n'
