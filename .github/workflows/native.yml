@@ -139,7 +139,8 @@ jobs:
             libxcb-render-util0 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libxcb-xkb1 \
             libxcb-glx0 libwayland-cursor0 libwayland-egl1 xauth xvfb
       - name: Install verified GUI wheels
-        run: python -m pip install --only-binary=:all: --require-hashes -r launcher/requirements.txt
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r launcher/requirements.txt
       - id: package
         name: Validate the native portable archive and packaged worker
         env:
