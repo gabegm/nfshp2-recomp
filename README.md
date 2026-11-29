@@ -93,6 +93,7 @@ widescreen = false
 multilanguage = false
 modern_controls = false
 no_catchup = false
+speed_boost = false
 achievements = true
 # PS2_TILE = 8
 # PS2_DECODE = 1
@@ -127,6 +128,22 @@ The US disc executable is verified before the pinned patch is downloaded.
 This cheat profile uses separate quick saves and copies your normal memory
 card on first launch, so later cheat progress does not alter the normal card.
 RetroAchievements is disabled while the cheat is selected.
+
+### Optional speed boost profile
+
+`--speed-boost` applies Silent's [Speed Boost patch](https://github.com/CookiePLMonster/Console-Cheat-Codes/tree/master/PS2/Need%20for%20Speed%20Hot%20Pursuit%202/Speed%20Boost%20for%20all%20cars),
+making the cop-mode boost available to every car and mode through R3. Build
+with `bash scripts/build.sh "/absolute/path/to/game.iso" --speed-boost --no-explore`,
+then run `bash scripts/play.sh --speed-boost`. Set
+`speed_boost = true` in `.local/play.conf` for ordinary launches; use
+`--no-speed-boost` to turn it off for one launch. The two optional cheats can
+be combined in one build by passing both flags. Speed Boost is off by default.
+
+Cheat profiles have separate quick saves and memory cards copied from the
+normal card on first launch. RetroAchievements stays disabled in any cheat
+profile. The Xbox G923's right stick button and the PlayStation wheels' R3
+button map to the game's R3 action; those wheel bindings need real hardware
+confirmation.
 
 ### RetroAchievements
 

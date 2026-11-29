@@ -10,6 +10,7 @@ wide=0
 multilanguage=0
 modern_controls=0
 no_catchup=0
+speed_boost=0
 nointro=0
 resume=0
 settings="$root/.local/play.conf"
@@ -32,7 +33,7 @@ if [ -f "$settings" ]; then
     value=${value#"${value%%[![:space:]]*}"}
     value=${value%"${value##*[![:space:]]}"}
     case "$key" in
-      performance|widescreen|multilanguage|nointro|modern_controls|no_catchup|achievements)
+      performance|widescreen|multilanguage|nointro|modern_controls|no_catchup|speed_boost|achievements)
         case "$value" in
           1|true|yes|on) enabled=1 ;;
           0|false|no|off) enabled=0 ;;
@@ -46,6 +47,7 @@ if [ -f "$settings" ]; then
           nointro) nointro=$enabled ;;
           modern_controls) modern_controls=$enabled ;;
           no_catchup) no_catchup=$enabled ;;
+          speed_boost) speed_boost=$enabled ;;
         esac ;;
       arg)
         [ -n "$value" ] || { echo "$settings:$line_number: arg cannot be empty" >&2; exit 2; }
@@ -74,6 +76,8 @@ while [ $# -gt 0 ]; do
     --no-modern-controls) modern_controls=0; shift ;;
     --no-catchup) no_catchup=1; shift ;;
     --with-catchup) no_catchup=0; shift ;;
+    --speed-boost) speed_boost=1; shift ;;
+    --no-speed-boost) speed_boost=0; shift ;;
     --nointro) nointro=1; shift ;;
     --no-nointro) nointro=0; shift ;;
     --) shift; cli_args+=("$@"); break ;;
@@ -84,8 +88,8 @@ runner_args=("${config_args[@]}" "${cli_args[@]}")
 for arg in "${runner_args[@]}"; do
   case "$arg" in --load-state|--replay) resume=1 ;; esac
 done
-if [ "$no_catchup" = 1 ]; then
-  if [ "$achievements" = 1 ]; then echo 'RetroAchievements disabled for the no-catchup cheat profile.' >&2; fi
+if [ "$no_catchup" = 1 ] || [ "$speed_boost" = 1 ]; then
+  if [ "$achievements" = 1 ]; then echo 'RetroAchievements disabled for gameplay cheat profiles.' >&2; fi
   achievements=0
 fi
 if [ "$performance" = 1 ]; then
@@ -109,13 +113,15 @@ if [ "$wide" = 1 ]; then game+=-wide; fi
 if [ "$multilanguage" = 1 ]; then game+=-lang; fi
 if [ "$modern_controls" = 1 ]; then game+=-modern; fi
 if [ "$no_catchup" = 1 ]; then game+=-nocatchup; fi
-if [ "$wide" = 1 ] || [ "$multilanguage" = 1 ] || [ "$modern_controls" = 1 ] || [ "$no_catchup" = 1 ]; then
+if [ "$speed_boost" = 1 ]; then game+=-boost; fi
+if [ "$wide" = 1 ] || [ "$multilanguage" = 1 ] || [ "$modern_controls" = 1 ] || [ "$no_catchup" = 1 ] || [ "$speed_boost" = 1 ]; then
   if [ ! -x "build/native-$game/ps2run" ] || [ ! -f "games/$game/patches.txt" ]; then
     build=(bash scripts/build.sh /path/to/disc.iso)
     if [ "$wide" = 1 ]; then build+=(--widescreen); fi
     if [ "$multilanguage" = 1 ]; then build+=(--multilanguage); fi
     if [ "$modern_controls" = 1 ]; then build+=(--modern-controls); fi
     if [ "$no_catchup" = 1 ]; then build+=(--no-catchup); fi
+    if [ "$speed_boost" = 1 ]; then build+=(--speed-boost); fi
     echo "Build this profile first: ${build[*]}" >&2
     exit 1
   fi
@@ -132,12 +138,12 @@ if [ "$nointro" = 1 ] && [ "$resume" = 0 ]; then
   intro_patch=$(python3 "$root/scripts/nointro.py" "$elf")
   extra+=(--patches "$intro_patch")
 fi
-if [ "$wide" = 1 ] || [ "$multilanguage" = 1 ] || [ "$modern_controls" = 1 ] || [ "$no_catchup" = 1 ]; then elf="games/$game/patched/$program"; fi
+if [ "$wide" = 1 ] || [ "$multilanguage" = 1 ] || [ "$modern_controls" = 1 ] || [ "$no_catchup" = 1 ] || [ "$speed_boost" = 1 ]; then elf="games/$game/patched/$program"; fi
 if [ "$modern_controls" = 1 ]; then
   echo 'Trigger layouts: Options > Controller > Configuration, press left/right to choose Setup E-H; then Options > Save/Load > Save. Setups A-D use face buttons.' >&2
 fi
 memcard=games/nfshp2/player.ps2
-if [ "$no_catchup" = 1 ]; then
+if [ "$no_catchup" = 1 ] || [ "$speed_boost" = 1 ]; then
   memcard="games/$game/player.ps2"
   if [ ! -e "$memcard" ] && [ -f games/nfshp2/player.ps2 ]; then
     cp -p games/nfshp2/player.ps2 "$memcard"

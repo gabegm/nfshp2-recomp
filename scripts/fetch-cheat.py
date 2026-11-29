@@ -14,12 +14,16 @@ PATCHES = {
         'Disable%20Catchup/SLUS-20362_1D2818AF_no-catchup.pnach',
         '462fb2359b382a8c9a3f46ffad159b366170d49be2269b0fdaf3bc9604d2e3dc',
     ),
+    'speed-boost': (
+        'Speed%20Boost%20for%20all%20cars/SLUS-20362_1D2818AF_nitro.pnach',
+        'ddb06da928bda834ee80c791bb8923d1285f552547ee0d8c41edb021805ddd13',
+    ),
 }
 
 
 def main():
     if len(sys.argv) != 3 or sys.argv[1] not in PATCHES:
-        sys.exit('Usage: python3 scripts/fetch-cheat.py no-catchup /path/to/disc.iso')
+        sys.exit('Usage: python3 scripts/fetch-cheat.py {no-catchup|speed-boost} /path/to/disc.iso')
     root = Path(__file__).resolve().parents[1]
     upstream = Path(os.environ.get('NFSHP2_UPSTREAM', root / '.local/ps2-native-recomp'))
     spec = importlib.util.spec_from_file_location('upstream_pnach', upstream / 'scripts/pnach.py')

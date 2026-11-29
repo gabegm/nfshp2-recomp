@@ -19,6 +19,7 @@ wide=0
 multilanguage=0
 modern_controls=0
 no_catchup=0
+speed_boost=0
 port_args=()
 for arg in "$@"; do
   if [ "$arg" = "--widescreen" ]; then
@@ -29,6 +30,8 @@ for arg in "$@"; do
     modern_controls=1
   elif [ "$arg" = "--no-catchup" ]; then
     no_catchup=1
+  elif [ "$arg" = "--speed-boost" ]; then
+    speed_boost=1
   else
     port_args+=("$arg")
   fi
@@ -37,6 +40,7 @@ if [ "$wide" = 1 ]; then game+=-wide; fi
 if [ "$multilanguage" = 1 ]; then game+=-lang; fi
 if [ "$modern_controls" = 1 ]; then game+=-modern; fi
 if [ "$no_catchup" = 1 ]; then game+=-nocatchup; fi
+if [ "$speed_boost" = 1 ]; then game+=-boost; fi
 if [ -d "$root/.local/deps" ]; then
   export CMAKE_PREFIX_PATH="$root/.local/deps${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
   export PKG_CONFIG_PATH="$root/.local/deps/lib64/pkgconfig:$root/.local/deps/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -110,6 +114,10 @@ if [ "$no_catchup" = 1 ]; then
   catchup_patch=$(python3 "$root/scripts/fetch-cheat.py" no-catchup "$image")
   port_args+=(--pnach "$catchup_patch" --pnach-section 'Disable Catchup')
 fi
+if [ "$speed_boost" = 1 ]; then
+  boost_patch=$(python3 "$root/scripts/fetch-cheat.py" speed-boost "$image")
+  port_args+=(--pnach "$boost_patch" --pnach-section 'Speed Boost for all cars')
+fi
 # Upstream reuses a game's previous image. Refuse an accidental disc switch.
 if [ -e "$upstream/games/$game/disc.iso" ] && ! [ "$image" -ef "$upstream/games/$game/disc.iso" ]; then
   echo 'A different image is already configured; use a separate checkout for another disc.' >&2
@@ -121,11 +129,12 @@ export PS2_JOBS="${PS2_JOBS:-4}"
 export CCACHE_DIR="${CCACHE_DIR:-$root/.local/ccache}"
 bash scripts/setup.sh --native-only
 bash scripts/port.sh "$game" "$image" --native-only "${port_args[@]}"
-if [ "$wide" = 1 ] || [ "$multilanguage" = 1 ] || [ "$modern_controls" = 1 ] || [ "$no_catchup" = 1 ]; then
+if [ "$wide" = 1 ] || [ "$multilanguage" = 1 ] || [ "$modern_controls" = 1 ] || [ "$no_catchup" = 1 ] || [ "$speed_boost" = 1 ]; then
   launch=(bash scripts/play.sh)
   if [ "$wide" = 1 ]; then launch+=(--widescreen); fi
   if [ "$multilanguage" = 1 ]; then launch+=(--multilanguage); fi
   if [ "$modern_controls" = 1 ]; then launch+=(--modern-controls); fi
   if [ "$no_catchup" = 1 ]; then launch+=(--no-catchup); fi
+  if [ "$speed_boost" = 1 ]; then launch+=(--speed-boost); fi
   echo "From the setup directory, play with: ${launch[*]}"
 fi
