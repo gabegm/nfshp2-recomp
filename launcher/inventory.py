@@ -2,7 +2,7 @@
 import ast
 from contextlib import contextmanager
 import hashlib
-from importlib.metadata import distributions
+from importlib.metadata import distribution, distributions
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -17,6 +17,7 @@ import tarfile
 import zipfile
 
 from setup_inventory import GRAPHICAL
+from native_payload import excluded_native
 from version_info import VERSION_FILE, commit_id, version_tag
 
 INVENTORY = "component-inventory.json"
@@ -26,6 +27,17 @@ EXECUTABLES = {"NFSHP2-Launcher", "NFSHP2-Launcher.exe"}
 SPECIAL = EXECUTABLES | set(GRAPHICAL) | {INVENTORY, NOTICES, VERSION_FILE}
 FORBIDDEN = {".iso", ".chd", ".cso", ".elf", ".ps2", ".sav", ".state", ".pnach", ".pch"}
 COPYRIGHT_NAMES = {"COPYRIGHT", "LICENSE", "LICENSE.TXT", "COPYING", "NOTICE", "NOTICE.TXT"}
+NOTICE_FILES = {
+    "CPython-LICENSE.txt", "Expat-COPYING.txt", "PyInstaller-COPYING.txt", "GPL-3.0-only.txt", "LGPL-3.0-only.txt",
+    "BLAKE2-notice.txt", "HACL-MIT.txt", "mpdecimal-BSD.txt",
+    "upstream-sources.json", "pyside-shiboken/attributions.json", "qtbase/attributions.json",
+    "qtimageformats/attributions.json", "qtsvg/attributions.json", "qttranslations/attributions.json",
+}
+PLATFORM_NOTICES = {
+    "linux-x86_64": {"ICU-73.2-LICENSE.txt", "qtwayland/attributions.json"},
+    "windows-x86_64": {"CPython-Windows-upstream.spdx.json", "OpenSSL-3-LICENSE.txt",
+                       "mpdecimal-4.0.0-COPYRIGHT.txt", "xz-5.2.5-COPYING", "zlib-1.3.1-LICENSE"},
+}
 
 
 def sha256(stream):
@@ -57,6 +69,17 @@ def provenance(source, installed):
         return {"kind": "python-wheel", "name": package.metadata["Name"], "version": package.version,
                 "licenseExpression": package.metadata.get("License-Expression"),
                 "projectURLs": package.metadata.get_all("Project-URL") or []}
+    if os.name == "nt" and source.is_relative_to(Path(sys.base_prefix).resolve()):
+        if source.name.casefold() in ("libssl-3.dll", "libcrypto-3.dll"):
+            return {"kind": "cpython-windows-dependency", "name": "OpenSSL", "version": "3.0.18"}
+        if source.name.casefold() == "libffi-8.dll":
+            return {"kind": "cpython-windows-dependency", "name": "libffi", "version": "3.4.4"}
+        if source.suffix.lower() == ".pyd" or re.fullmatch(r"python\d+\.dll", source.name, re.I):
+            return cpython_origin()
+    if (source.is_relative_to(Path(sysconfig.get_path("stdlib")).resolve())
+            or source == (Path(sysconfig.get_config_var("LIBDIR") or "") /
+                          (sysconfig.get_config_var("LDLIBRARY") or "")).resolve()):
+        return cpython_origin()
     if os.name == "posix" and source.is_file():
         commands = (("rpm", "-qf", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}\t%{LICENSE}\t%{SOURCERPM}", str(source)),
                     ("dpkg-query", "-S", str(source)))
@@ -89,6 +112,10 @@ def provenance(source, installed):
     return runtime
 
 
+def cpython_origin():
+    return {"kind": "cpython", "name": "CPython", "version": platform.python_version()}
+
+
 def component_records(stage, toc_path):
     toc = ast.literal_eval(toc_path.read_text(encoding="utf-8"))
     origins = {}
@@ -111,7 +138,9 @@ def component_records(stage, toc_path):
             record = {"path": name, "sha256": sha256(stream)}
         if name.startswith("_internal/") and not name.startswith("_internal/base_library.zip"):
             source = origins.get(name) or origins.get(name.removeprefix("_internal/"))
-            if source:
+            if re.fullmatch(r"libicu(?:data|i18n|uc)\.so\.73", path.name):
+                record["component"] = {"kind": "qt-wheel-dependency", "name": "ICU", "version": "73.2"}
+            elif source:
                 if source not in providers:
                     providers[source] = provenance(source, installed)
                 record["component"] = providers[source]
@@ -120,7 +149,7 @@ def component_records(stage, toc_path):
         elif name in EXECUTABLES:
             record["component"] = {"kind": "launcher", "name": "NFSHP2 launcher and PyInstaller bootloader"}
         elif name == "_internal/base_library.zip":
-            record["component"] = {"kind": "python-stdlib", "name": "CPython standard library"}
+            record["component"] = cpython_origin()
         records.append(record)
     return records
 
@@ -159,7 +188,7 @@ def embedded_modules(toc_path):
                 origin = {"kind": "project"}
             elif source.is_relative_to(stdlib) or (
                     source.is_relative_to(prefix) and any(re.fullmatch(r"python\d+\.zip", p) for p in source.parts)):
-                origin = {"kind": "python-stdlib", "name": "CPython", "version": platform.python_version()}
+                origin = cpython_origin()
             else:
                 origin = {"kind": "unresolved", "filename": source.name}
             records.append({"module": name, "component": origin})
@@ -190,10 +219,7 @@ def write_inventory(stage, toc, platform_name):
     if review:
         notices.extend(f"{key}: {value}" for key, value in sorted(review.items()))
     else:
-        notices.extend((
-            "Outstanding: exact component notices and provenance, corresponding source access,",
-            "Qt replacement/relinking, native library obligations and Windows CRT provenance where applicable.",
-        ))
+        notices.append("See launcher/THIRD_PARTY.md for outstanding review items and library replacement instructions.")
     (stage / NOTICES).write_text("\n".join(notices) + "\n", encoding="utf-8")
     with (stage / NOTICES).open("rb") as stream:
         records.append({"path": NOTICES, "sha256": sha256(stream)})
@@ -227,6 +253,7 @@ def inspect_archive(path, *, require_review=False, expected_platform=None):
     inventory = None
     metadata = None
     notice = None
+    windows = path.suffix == ".zip"
     with archive_members(path) as members:
         for name, directory, link, opener in members:
             parts = PurePosixPath(name).parts
@@ -242,6 +269,8 @@ def inspect_archive(path, *, require_review=False, expected_platform=None):
                     or (relative not in SPECIAL and not relative.startswith(("_internal/", "licenses/")))):
                 raise ValueError(f"Disallowed or duplicate archive content: {relative}")
             seen.add(relative.casefold())
+            if link is None and relative.startswith("_internal/") and excluded_native(PurePosixPath(relative), windows):
+                raise ValueError(f"Excluded runtime cannot be redistributed: {relative}")
             if link is not None:
                 target = posixpath.normpath(posixpath.join(posixpath.dirname(relative), link))
                 if not target.startswith("_internal/") or not relative.startswith("_internal/") or "\\" in link:
@@ -278,14 +307,12 @@ def inspect_archive(path, *, require_review=False, expected_platform=None):
     entries = inventory["files"]
     expected = {row["path"]: {key: row[key] for key in ("sha256", "link") if key in row} for row in entries}
     platform_name = inventory["platform"]
-    actual_platform = "windows-x86_64" if path.suffix == ".zip" else "linux-x86_64"
+    actual_platform = "windows-x86_64" if windows else "linux-x86_64"
     exe = "NFSHP2-Launcher.exe" if actual_platform.startswith("windows") else "NFSHP2-Launcher"
     if (platform_name != actual_platform or (expected_platform and actual_platform != expected_platform)
             or not (set(GRAPHICAL) | {NOTICES, exe, "licenses/LGPL-3.0-only.txt"}) <= records.keys()):
         raise ValueError("Package target or required content is invalid.")
-    required_licenses = {"licenses/CPython-LICENSE.txt", "licenses/PyInstaller-COPYING.txt", "licenses/GPL-3.0-only.txt"}
-    if any(re.match(r"(?:libssl|libcrypto)[-.]", PurePosixPath(name).name, re.I) for name in records):
-        required_licenses.add("licenses/OpenSSL-3-LICENSE.txt")
+    required_licenses = {f"licenses/{name}" for name in NOTICE_FILES | PLATFORM_NOTICES[actual_platform]}
     if not required_licenses <= records.keys():
         raise ValueError("Package is missing required baseline license notices.")
     if len(expected) != len(entries) or expected != records:

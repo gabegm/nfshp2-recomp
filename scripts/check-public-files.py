@@ -9,6 +9,8 @@ allowed = {
     'launcher/version_info.py',
     'launcher/release_assets.py',
     'launcher/redistribution-approvals.json',
+    'launcher/native_payload.py',
+    'launcher/redistribution.py',
     'tests/test_release_assets.py',
     'launcher/check_package.py',
     'scripts/build_state.py',

@@ -25,6 +25,11 @@ def main():
     try:
         smoke = sys.argv[1:] == ["--smoke-test"]
         if smoke:
+            import ssl
+
+            context = ssl.create_default_context()
+            if not context.get_ciphers():
+                return 1
             temporary = tempfile.TemporaryDirectory(prefix="nfshp2-launcher-smoke-")
             setup = Installation(root=ROOT, env={**os.environ, "NFSHP2_DATA": temporary.name})
         else:

@@ -1,7 +1,6 @@
 """Freeze the launcher and create a portable archive on the current OS."""
 import argparse
 import gzip
-from importlib.metadata import distribution
 import os
 from pathlib import Path
 import platform
@@ -10,43 +9,17 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(Path(__file__).resolve().parent)]
 from setup_inventory import stage as stage_setup
 from inventory import INVENTORY, NOTICES, inspect_archive, write_inventory
+from native_payload import prune
+from redistribution import write_notices
 from version_info import VERSION_FILE, archive_name, build_metadata, metadata_text
 
 NAME = "NFSHP2-Launcher"
-
-
-def notices(stage):
-    licenses = stage / "licenses"
-    licenses.mkdir()
-    qt_version = distribution("PySide6-Essentials").version
-    python_version = platform.python_version()
-    sources = {
-        "CPython-LICENSE.txt": f"https://raw.githubusercontent.com/python/cpython/v{python_version}/LICENSE",
-        **{filename: f"https://raw.githubusercontent.com/qt/qtbase/v{qt_version}/LICENSES/{filename}"
-           for filename in ("LGPL-3.0-only.txt", "GPL-3.0-only.txt", "GPL-2.0-only.txt")},
-    }
-    # Both supported Python builds may collect OpenSSL 3. The exact ABI,
-    # versions and source provenance still require per-package review.
-    sources["OpenSSL-3-LICENSE.txt"] = "https://raw.githubusercontent.com/openssl/openssl/openssl-3.0/LICENSE.txt"
-    for filename, url in sources.items():
-        with urllib.request.urlopen(url, timeout=25) as response:
-            (licenses / filename).write_bytes(response.read())
-    packages = ["PyInstaller", "pyinstaller-hooks-contrib", "altgraph", "packaging"]
-    if os.name == "nt":
-        packages.extend(("pefile", "pywin32-ctypes"))
-    for name in packages:
-        installed = distribution(name)
-        for path in installed.files:
-            if path.name.upper().startswith(("COPYING", "LICENSE")) and any(
-                    parent.name.endswith(".dist-info") for parent in path.parents):
-                shutil.copy2(path.locate(), licenses / f"{name}-{path.name}")
 
 
 def archive(stage, output):
@@ -99,7 +72,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="nfshp2-package-") as temporary:
         work = Path(temporary)
         dist = work / "dist"
-        command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir",
+        # Keep Qt, the bindings and their Python package files replaceable on disk.
+        command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--debug", "noarchive",
                    "--name", NAME, "--paths", str(ROOT / "scripts"),
                    "--distpath", str(dist), "--workpath", str(work / "build"), "--specpath", str(work)]
         if os.name == "nt":
@@ -107,13 +81,9 @@ def main():
         env = {**os.environ, "PYTHONHASHSEED": "0", "SOURCE_DATE_EPOCH": "1735689600"}
         subprocess.run([*command, str(ROOT / "launcher/main.py")], check=True, env=env)
         stage = dist / NAME
-        # Keep desktop and offscreen QPA backends. Embedded/console and
-        # framebuffer backends are outside these desktop distributions.
-        for name in ("libqeglfs.so", "libqlinuxfb.so", "libqminimalegl.so", "libqvnc.so", "libqvkkhrdisplay.so"):
-            for plugin in stage.glob(f"_internal/**/platforms/{name}"):
-                plugin.unlink()
+        prune(stage, windows=os.name == "nt")
         stage_setup(stage, graphical=True)
-        notices(stage)
+        write_notices(stage, work / "upstream-notices")
         (stage / VERSION_FILE).write_text(metadata_text(metadata), encoding="utf-8")
         write_inventory(stage, work / "build" / NAME / "COLLECT-00.toc", target)
         output = args.output / filename

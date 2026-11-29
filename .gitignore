@@ -147,3 +147,5 @@
 !/tests/test_release_assets.py
 !/.github/workflows/launcher-release.yml
 !/launcher/RELEASE_NOTES.md
+!/launcher/native_payload.py
+!/launcher/redistribution.py

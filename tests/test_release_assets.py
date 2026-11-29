@@ -40,9 +40,8 @@ class ReleaseTests(unittest.TestCase):
             windows = target.startswith("windows")
             binary = "NFSHP2-Launcher.exe" if windows else "NFSHP2-Launcher"
             stage(build, graphical=True)
-            for name in (binary, "licenses/LGPL-3.0-only.txt", "licenses/CPython-LICENSE.txt",
-                         "licenses/PyInstaller-COPYING.txt", "licenses/GPL-3.0-only.txt",
-                         "_internal/fixture.dll"):
+            notices = inventory.NOTICE_FILES | inventory.PLATFORM_NOTICES[target]
+            for name in [binary, "_internal/fixture.dll", *(f"licenses/{notice}" for notice in notices)]:
                 filename = build / name
                 filename.parent.mkdir(parents=True, exist_ok=True)
                 filename.write_text("synthetic test fixture", encoding="utf-8")
