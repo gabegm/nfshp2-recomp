@@ -9,6 +9,7 @@ achievements=1
 wide=0
 multilanguage=0
 modern_controls=0
+no_catchup=0
 nointro=0
 resume=0
 settings="$root/.local/play.conf"
@@ -31,7 +32,7 @@ if [ -f "$settings" ]; then
     value=${value#"${value%%[![:space:]]*}"}
     value=${value%"${value##*[![:space:]]}"}
     case "$key" in
-      performance|widescreen|multilanguage|nointro|modern_controls|achievements)
+      performance|widescreen|multilanguage|nointro|modern_controls|no_catchup|achievements)
         case "$value" in
           1|true|yes|on) enabled=1 ;;
           0|false|no|off) enabled=0 ;;
@@ -44,6 +45,7 @@ if [ -f "$settings" ]; then
           multilanguage) multilanguage=$enabled ;;
           nointro) nointro=$enabled ;;
           modern_controls) modern_controls=$enabled ;;
+          no_catchup) no_catchup=$enabled ;;
         esac ;;
       arg)
         [ -n "$value" ] || { echo "$settings:$line_number: arg cannot be empty" >&2; exit 2; }
@@ -70,6 +72,8 @@ while [ $# -gt 0 ]; do
     --no-multilanguage) multilanguage=0; shift ;;
     --modern-controls) modern_controls=1; shift ;;
     --no-modern-controls) modern_controls=0; shift ;;
+    --no-catchup) no_catchup=1; shift ;;
+    --with-catchup) no_catchup=0; shift ;;
     --nointro) nointro=1; shift ;;
     --no-nointro) nointro=0; shift ;;
     --) shift; cli_args+=("$@"); break ;;
@@ -80,6 +84,10 @@ runner_args=("${config_args[@]}" "${cli_args[@]}")
 for arg in "${runner_args[@]}"; do
   case "$arg" in --load-state|--replay) resume=1 ;; esac
 done
+if [ "$no_catchup" = 1 ]; then
+  if [ "$achievements" = 1 ]; then echo 'RetroAchievements disabled for the no-catchup cheat profile.' >&2; fi
+  achievements=0
+fi
 if [ "$performance" = 1 ]; then
   # These settings are supported by the current upstream renderer.
   export PS2_DECODE="${PS2_DECODE:-0}"
@@ -100,12 +108,14 @@ extra=()
 if [ "$wide" = 1 ]; then game+=-wide; fi
 if [ "$multilanguage" = 1 ]; then game+=-lang; fi
 if [ "$modern_controls" = 1 ]; then game+=-modern; fi
-if [ "$wide" = 1 ] || [ "$multilanguage" = 1 ] || [ "$modern_controls" = 1 ]; then
+if [ "$no_catchup" = 1 ]; then game+=-nocatchup; fi
+if [ "$wide" = 1 ] || [ "$multilanguage" = 1 ] || [ "$modern_controls" = 1 ] || [ "$no_catchup" = 1 ]; then
   if [ ! -x "build/native-$game/ps2run" ] || [ ! -f "games/$game/patches.txt" ]; then
     build=(bash scripts/build.sh /path/to/disc.iso)
     if [ "$wide" = 1 ]; then build+=(--widescreen); fi
     if [ "$multilanguage" = 1 ]; then build+=(--multilanguage); fi
     if [ "$modern_controls" = 1 ]; then build+=(--modern-controls); fi
+    if [ "$no_catchup" = 1 ]; then build+=(--no-catchup); fi
     echo "Build this profile first: ${build[*]}" >&2
     exit 1
   fi
@@ -122,9 +132,17 @@ if [ "$nointro" = 1 ] && [ "$resume" = 0 ]; then
   intro_patch=$(python3 "$root/scripts/nointro.py" "$elf")
   extra+=(--patches "$intro_patch")
 fi
-if [ "$wide" = 1 ] || [ "$multilanguage" = 1 ] || [ "$modern_controls" = 1 ]; then elf="games/$game/patched/$program"; fi
+if [ "$wide" = 1 ] || [ "$multilanguage" = 1 ] || [ "$modern_controls" = 1 ] || [ "$no_catchup" = 1 ]; then elf="games/$game/patched/$program"; fi
 if [ "$modern_controls" = 1 ]; then
   echo 'Trigger layouts: Options > Controller > Configuration, press left/right to choose Setup E-H; then Options > Save/Load > Save. Setups A-D use face buttons.' >&2
 fi
+memcard=games/nfshp2/player.ps2
+if [ "$no_catchup" = 1 ]; then
+  memcard="games/$game/player.ps2"
+  if [ ! -e "$memcard" ] && [ -f games/nfshp2/player.ps2 ]; then
+    cp -p games/nfshp2/player.ps2 "$memcard"
+    echo "Copied the normal memory card to $memcard for the cheat profile." >&2
+  fi
+fi
 exec "build/native-$game/ps2run" "$elf" \
-  --disc "games/$game/disc.iso" --window --memcard games/nfshp2/player.ps2 "${extra[@]}" "${runner_args[@]}"
+  --disc "games/$game/disc.iso" --window --memcard "$memcard" "${extra[@]}" "${runner_args[@]}"

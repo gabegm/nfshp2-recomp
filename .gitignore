@@ -16,6 +16,7 @@
 !/scripts/nfshp2-launcher
 !/scripts/ra-login.py
 !/scripts/fetch-widescreen.py
+!/scripts/fetch-cheat.py
 !/scripts/multilanguage.py
 !/scripts/nointro.py
 !/scripts/apply-runtime-patches.py

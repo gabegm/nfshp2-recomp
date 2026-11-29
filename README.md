@@ -92,6 +92,7 @@ performance = false
 widescreen = false
 multilanguage = false
 modern_controls = false
+no_catchup = false
 achievements = true
 # PS2_TILE = 8
 # PS2_DECODE = 1
@@ -110,6 +111,22 @@ this `scripts/play.sh`; launching `ps2run` directly bypasses `play.conf`.
 `PS2_SCALE` accepts 1 through 4. If set in the file, it overrides the F1
 resolution choice and locks that menu item; leave it commented to choose
 resolution in-game.
+
+### Optional no-catchup profile
+
+`--no-catchup` applies Silent's [Disable Catchup patch](https://github.com/CookiePLMonster/Console-Cheat-Codes/tree/master/PS2/Need%20for%20Speed%20Hot%20Pursuit%202/Disable%20Catchup)
+to Quick Race and Career races. The normal race balance remains the default.
+Build the profile once with
+`bash scripts/build.sh "/absolute/path/to/game.iso" --no-catchup --no-explore`,
+then run `bash scripts/play.sh --no-catchup`.
+Set `no_catchup = true` in `.local/play.conf` to keep it selected; use
+`--with-catchup` for a normal launch. Add your usual widescreen, language and
+control flags to the build command when combining profiles.
+
+The US disc executable is verified before the pinned patch is downloaded.
+This cheat profile uses separate quick saves and copies your normal memory
+card on first launch, so later cheat progress does not alter the normal card.
+RetroAchievements is disabled while the cheat is selected.
 
 ### RetroAchievements
 

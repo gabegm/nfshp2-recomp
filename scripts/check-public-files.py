@@ -50,6 +50,7 @@ allowed = {
     'tests/test_runtime_patches.py',
     'tests/test_upload_cache.py',
     'scripts/fetch-widescreen.py',
+    'scripts/fetch-cheat.py',
     'scripts/multilanguage.py',
     'OPTIMIZATION.md',
     'NATIVE_RENDERER.md',
