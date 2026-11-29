@@ -39,7 +39,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(nfshp2.read_settings(self.path), prefs)
 
     def test_invalid_files_report_line_numbers(self):
-        for text in ("iso = relative.iso", "PS2_SCALE = 5", "arg = ", "no_catchup = maybe", "bad=value"):
+        for text in ("iso = relative.iso", "arg = ", "no_catchup = maybe", "bad=value"):
             with self.subTest(text=text):
                 self.path.write_text(text)
                 with self.assertRaisesRegex(nfshp2.SettingsError, r"play\.conf:1:"):
@@ -53,7 +53,6 @@ class ConfigurationTests(unittest.TestCase):
         self.path.write_bytes(original)
         for prefs in (
             nfshp2.Preferences(arguments=["--frames\nno_catchup = true"]),
-            nfshp2.Preferences(variables={"PS2_GPU_BACKEND": "unavailable"}),
             nfshp2.Preferences(image=Path("relative.iso")),
         ):
             with self.subTest(prefs=prefs), self.assertRaises(nfshp2.SettingsError):
@@ -73,7 +72,7 @@ class ConfigurationTests(unittest.TestCase):
         stamp = executable.with_name(".nfshp2-build.json")
         stamp.touch()
         with patch.object(setup, "ensure_upstream"), patch.object(setup, "windows_tools"), \
-                patch.object(setup, "inspect_disc", return_value="BOOT.ELF"), patch.object(setup, "apply_patches"), \
+                patch.object(setup, "inspect_disc", return_value="BOOT.ELF"), patch.object(setup, "apply_patches"), patch.object(setup, "prepare_dependencies"), \
                 patch.object(setup, "bash", side_effect=subprocess.CalledProcessError(5, ["ninja"])):
             with self.assertRaises(subprocess.CalledProcessError):
                 setup.build(image, options, nfshp2.QUICK_BUILD)
@@ -94,8 +93,8 @@ class WorkerTests(unittest.TestCase):
             setup.play.return_value = 9
             with self.assertRaisesRegex(nfshp2.SetupError, "game exited with code 9"):
                 worker.run(ROOT, "play")
-            setup.build.assert_called_once_with(prefs.image, prefs.options, nfshp2.QUICK_BUILD, reuse=True)
-            self.assertEqual([call.args[0] for call in status.call_args_list], ["building", "running"])
+            setup.build.assert_called_once_with(prefs.image, prefs.options, nfshp2.QUICK_BUILD, held=True)
+            self.assertEqual([call.args[0] for call in status.call_args_list], ["building", "readiness", "running"])
 
     def test_uses_existing_runner_after_runtime_changes(self):
         prefs = nfshp2.Preferences(image=ROOT / "synthetic.iso", variables={"PS2_SCALE": "3"})
@@ -107,7 +106,7 @@ class WorkerTests(unittest.TestCase):
             setup.play.return_value = 0
             self.assertEqual(worker.run(ROOT, "play"), 0)
             setup.build.assert_not_called()
-            setup.play.assert_called_once_with(prefs.options, prefs.arguments, prefs.variables)
+            setup.play.assert_called_once_with(prefs.options, prefs.arguments, prefs.variables, locks=None, checked=True)
 
     def test_failed_spawn_is_reported_without_dumping_process_arguments(self):
         with patch.object(worker, "run", side_effect=subprocess.CalledProcessError(7, ["ninja", "private-value"])), \

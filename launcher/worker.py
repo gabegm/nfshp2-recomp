@@ -5,8 +5,9 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import threading
 
-from nfshp2 import Installation, QUICK_BUILD, SetupError, load_script, read_settings
+from nfshp2 import Installation, QUICK_BUILD, SetupError, load_script, read_settings, validate_runner_args
 
 
 def status(phase, **details):
@@ -97,8 +98,37 @@ def cancel(pid):
     return True
 
 
-def run(root, action, argument=None):
+class Supervision:
+    """The GUI keeps the control pipe open until cancellation or its own exit."""
+    def __init__(self, pipe):
+        self.pipe = pipe
+        self.lock = threading.Lock()
+        self.game = False
+        self.parent_lost = False
+
+    def watch(self):
+        while os.read(self.pipe.fileno(), 4096):
+            pass
+        with self.lock:
+            self.parent_lost = True
+            if self.game:
+                return
+            if os.name == "nt":
+                # Process teardown closes the job handle and kills descendants.
+                os._exit(130)
+            cancel(os.getpid())
+
+    def handoff(self):
+        with self.lock:
+            if self.parent_lost:
+                raise SetupError("The launcher closed before game startup.")
+            self.game = True
+
+
+def run(root, action, argument=None, *, request=None, supervision=None):
     setup = Installation(root=root, env=clean_environment(), hide_console=True)
+    if action in ("inspect", "login") and request:
+        read_settings(setup.settings, request["revision"])
     if action == "inspect":
         image = Path(argument)
         status("inspecting")
@@ -109,35 +139,63 @@ def run(root, action, argument=None):
         if setup.windows:
             raise SetupError("RetroAchievements is available in the Linux runner.")
         login = load_script(root / "scripts/ra-login.py")
-        username, password = json.load(sys.stdin)
+        username, password = request["credentials"] if request else json.load(sys.stdin)
         try:
-            login.login(setup.data / "ra-credentials", username, password)
+            with setup.lock():
+                login.login(setup.data / "ra-credentials", username, password)
         except login.LoginError as error:
             raise SetupError(str(error)) from None
         status("signed-in")
         return 0
 
-    prefs = read_settings(setup.settings)
+    expected = request.get("revision") if request else None
+    prefs = read_settings(setup.settings, expected)
     if not prefs.image:
         raise SetupError("Choose and validate an ISO before building.")
-    if action not in ("build", "rebuild", "play"):
+    validate_runner_args(prefs.arguments)
+    if action not in ("build", "rebuild", "play", "probe"):
         raise SetupError("Unknown launcher operation.")
-    if action == "rebuild" or not setup.ready(prefs.image, prefs.options, QUICK_BUILD):
-        status("building")
-        setup.build(prefs.image, prefs.options, QUICK_BUILD, reuse=action != "rebuild")
-    if action != "play":
-        return 0
-    with setup.lock():
-        if not setup.ready(prefs.image, prefs.options, QUICK_BUILD):
-            raise SetupError("The disc or build changed before launch. Try Play again.")
-        status("running")
-        code = setup.play(prefs.options, prefs.arguments, prefs.variables)
+    with setup.lock() as locks:
+        ready = setup.ready(prefs.image, prefs.options, QUICK_BUILD)
+        if action == "probe":
+            status("readiness", ready=ready)
+            return 0
+        if action == "rebuild" or not ready:
+            status("building")
+            setup.build(prefs.image, prefs.options, QUICK_BUILD, held=True)
+        status("readiness", ready=True)
+        if action != "play":
+            return 0
+        if supervision:
+            supervision.handoff()
+        try:
+            status("running")
+        except BrokenPipeError:
+            pass
+        if supervision:
+            # A game keeps its installation lock and can save after GUI death.
+            # Its output must not depend on the lifetime of the GUI's pipe.
+            with (setup.data / "launcher-run.log").open("wb") as log:
+                code = setup.play(prefs.options, prefs.arguments, prefs.variables, locks=locks, checked=True,
+                                  stdout=log, stderr=subprocess.STDOUT)
+            if not supervision.parent_lost:
+                with (setup.data / "launcher-run.log").open("rb") as log:
+                    log.seek(max(0, log.seek(0, os.SEEK_END) - 64 * 1024))
+                    try:
+                        print(log.read().decode("utf-8", errors="replace"), flush=True)
+                    except BrokenPipeError:
+                        pass
+        else:
+            code = setup.play(prefs.options, prefs.arguments, prefs.variables, locks=locks, checked=True)
         if code:
-            raise SetupError(f"The game exited with code {code}. Check the output below or the runner's logs.")
+            raise SetupError(f"The game exited with code {code}. See launcher-run.log and the runner's logs.")
     return 0
 
 
 def main(root, args):
+    supervised = args[:1] == ["--supervised"]
+    if supervised:
+        args = args[1:]
     login = args[:1] == ["login"]
     try:
         if os.name == "nt":
@@ -147,7 +205,12 @@ def main(root, args):
             os.setsid()
         for stream in (sys.stdout, sys.stderr):
             stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
-        return run(root, *args)
+        if not supervised:
+            return run(root, *args)
+        request = json.loads(sys.stdin.readline(1 << 20))
+        supervision = Supervision(sys.stdin.buffer)
+        threading.Thread(target=supervision.watch, daemon=True).start()
+        return run(root, *args, request=request, supervision=supervision)
     except subprocess.CalledProcessError as error:
         status("error", message=f"{Path(error.cmd[0]).name} failed (exit {error.returncode}). Check the preceding output.")
     except (OSError, ValueError, SetupError) as error:

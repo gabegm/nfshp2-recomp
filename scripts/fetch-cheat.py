@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Fetch a pinned optional game patch for the verified US executable."""
 import hashlib
-import importlib.util
 import os
 from pathlib import Path
 import sys
 import urllib.request
+from nfshp2 import DISC_HASH as ELF_SHA256, Installation, SetupError
 
 REVISION = 'f63492f8ce9bbbf8eba57b2616fed3bc17c0740f'
-ELF_SHA256 = '7335b8ed479481082c648958f4b5be4da65b74d042d0ab2f5237df801eafacc2'
 PATCHES = {
     'no-catchup': (
         'Disable%20Catchup/SLUS-20362_1D2818AF_no-catchup.pnach',
@@ -25,14 +24,12 @@ def main():
     if len(sys.argv) != 3 or sys.argv[1] not in PATCHES:
         sys.exit('Usage: python3 scripts/fetch-cheat.py {no-catchup|speed-boost} /path/to/disc.iso')
     root = Path(__file__).resolve().parents[1]
-    local = Path(os.environ.get('NFSHP2_DATA', root / '.local'))
-    upstream = Path(os.environ.get('NFSHP2_UPSTREAM', local / 'ps2-native-recomp'))
-    spec = importlib.util.spec_from_file_location('upstream_pnach', upstream / 'scripts/pnach.py')
-    pnach = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(pnach)
-    serial, _, data = pnach.read_program(sys.argv[2])
-    if serial != 'SLUS-20362' or hashlib.sha256(data).hexdigest() != ELF_SHA256:
-        sys.exit('The optional game patches support only the verified US SLUS-20362 executable.')
+    setup = Installation(root=root)
+    local = setup.data
+    try:
+        setup.verified_program(Path(sys.argv[2]), ELF_SHA256)
+    except (OSError, SetupError) as error:
+        sys.exit(str(error))
     path, expected_hash = PATCHES[sys.argv[1]]
     cache = Path(os.environ.get('NFSHP2_PATCH_CACHE', local / 'cheats'))
     target = cache / Path(path).name

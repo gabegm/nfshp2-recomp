@@ -4,7 +4,7 @@ import getpass
 import json
 from pathlib import Path
 import sys
-import tempfile
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -38,11 +38,16 @@ def login(path, username, password):
         raise LoginError("RetroAchievements returned invalid credentials.")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Replace atomically and keep the token readable only by the user.
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as output:
-        temporary = Path(output.name)
-        output.write(f"{name}\n{token}\n")
+    # The caller serializes sign-ins. Remove a private file left by an
+    # interrupted replacement before starting another attempt.
+    temporary = path.with_name(".ra-credentials.pending")
+    temporary.unlink(missing_ok=True)
     try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            output.write(f"{name}\n{token}\n")
+            output.flush()
+            os.fsync(output.fileno())
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)

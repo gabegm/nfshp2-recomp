@@ -1,0 +1,13 @@
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -328,6 +328,9 @@ bool uses_default_wheel_mapping(SDL_GameController *pad) {
+ // local mapping to the PS2 pad input path so its steering and separate pedals
+ // work without a Steam keyboard layout. A user-supplied SDL mapping wins.
+ void map_wheel(int device) {
++#ifdef _WIN32
++    if (ps2::os::env("PS2_WHEEL_PREVIEW") != "1") return;
++#endif
+     const WheelProfile *profile = wheel_profile(device);
+     if (!profile || SDL_IsGameController(device)) return;
+     SDL_Joystick *wheel = SDL_JoystickOpen(device);

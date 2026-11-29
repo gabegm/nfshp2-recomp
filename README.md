@@ -68,12 +68,37 @@ If a profile is bound to a different disc image, select the original image
 or use a separate data directory. The **Reload settings** action is useful
 after editing the shared file externally.
 
+The shared installation lock covers builds, repair and game execution. If a
+build is interrupted, retry **Build**. The setup verifies runtime source files
+and dependency receipts before reuse. Replaced dependency trees are kept in
+private `third_party/.nfshp2-*-previous-*` directories for inspection. A legacy
+runner needs one local rebuild to record its toolchain and output hashes.
+For a moved disc, choose the new location and build once to rebind the profile.
+The setup compares disc contents and leaves memory cards and quick saves in place.
+A broken link created by an older version may require restoring the original
+location once so the setup can record its content hash.
+
+Windowed games keep running if the launcher exits unexpectedly. Diagnostic
+output from that run is saved as `launcher-run.log` in the data directory,
+and the launcher shows its tail after the game exits. Closing the launcher
+during a build stops the supervised build process tree.
+
+Developers intentionally testing modified upstream code can set
+`NFSHP2_DEVELOPER=1` for an isolated checkout. This bypasses the runtime patch
+baseline and build record requirement for developer runners. Normal disc
+validation still uses the pinned reader. CLI users who intentionally supply
+their own disc, patch, or save-path runner arguments can use
+`play.sh --unmanaged-runner-args` or the equivalent `play.cmd` option as the
+first argument. The graphical launcher and RecompLauncher protect these values.
+
 #### Build the launcher and package it locally
 
 Use Python 3.13 x86-64 on the platform you want to package. Install the pinned
 launcher dependencies in a virtual environment. You can run the Qt UI from
 source without a game disc or the game compiler. Packaging downloads the
-upstream license texts and includes them alongside the runtime. See the
+upstream license texts and includes them alongside the runtime. Each archive
+contains a file-level component inventory and redistribution review status.
+The current packages are for local testing while redistribution review is open. See the
 [launcher runtime notices](launcher/THIRD_PARTY.md) before redistribution.
 
 Linux:
@@ -149,8 +174,9 @@ installed interpreter explicitly.
 RetroAchievements is Linux-only. Its runtime uses POSIX process and signal
 APIs to send requests privately through curl. Standard SDL2 gamepads share
 the same input implementation. The bundled G29/G923 maps are based on Linux
-axis layouts and lack native Windows hardware validation. A custom SDL map
-can override them. The old renderer and profiler experiments remain separate
+axis layouts and lack native Windows hardware validation. Windows requires a
+custom SDL map or an explicit `PS2_WHEEL_PREVIEW = 1` setting to try the Linux
+tables. A custom mapping takes precedence. The old renderer and profiler experiments remain separate
 from the supported build on both platforms.
 
 ### Linux release launcher

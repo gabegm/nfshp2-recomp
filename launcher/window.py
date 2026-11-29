@@ -5,7 +5,7 @@ import shutil
 import sys
 import time
 
-from PySide6.QtCore import QProcess, Qt, QTimer, QUrl
+from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QFontDatabase
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
@@ -15,9 +15,9 @@ from PySide6.QtWidgets import (
 )
 
 from nfshp2 import (
-    DISC_SERIAL, Preferences, QUICK_BUILD, SettingsError, profile, read_settings, write_settings,
+    DISC_SERIAL, MANAGED_ENV, Preferences, SettingsError, parse_settings, profile,
+    settings_bytes, settings_revision, split_display, validate_runner_args, write_settings,
 )
-from worker import cancel
 
 THEME = """
 QWidget { color: #e8e8ea; background: #17181b; font-size: 14px; }
@@ -66,7 +66,8 @@ class Launcher(QMainWindow):
         super().__init__()
         self.setup = setup
         self.prefs = Preferences()
-        self.snapshot = None
+        self.snapshot = b""
+        self.ready_state = False
         self.config_valid = True
         self.validated = False
         self.loading = False
@@ -185,7 +186,7 @@ class Launcher(QMainWindow):
         form.addRow(self.keyboard)
         wheel = "Use an SDL mapping for your wheel if its axes or buttons differ."
         if self.setup.windows:
-            wheel = "The built-in wheel mappings use Linux axis layouts. Windows wheels may need an SDL mapping."
+            wheel = "Use a custom SDL wheel mapping on Windows. Built-in mappings require PS2_WHEEL_PREVIEW=1."
         form.addRow(label("Connect an SDL-compatible controller before playing. " + wheel, "hint"))
 
     def gameplay_tab(self):
@@ -248,10 +249,10 @@ class Launcher(QMainWindow):
     def reload(self):
         try:
             path = self.setup.settings
-            self.snapshot = path.read_bytes() if path.exists() else None
-            self.prefs = read_settings(path)
+            self.snapshot = settings_bytes(path)
+            self.prefs = parse_settings(self.snapshot.decode("utf-8-sig"), path)
             self.config_valid = True
-        except (SettingsError, OSError) as error:
+        except (SettingsError, OSError, UnicodeError) as error:
             self.config_valid = False
             self.validated = False
             self.set_message(str(error) + " Fix the file and reload, or reset settings in Advanced.", error=True)
@@ -259,6 +260,7 @@ class Launcher(QMainWindow):
             return
         self.load_controls()
         self.validated = False
+        self.ready_state = False
         self.set_message("Choose your original US PS2 disc image.")
         self.refresh()
         if self.prefs.image:
@@ -274,9 +276,12 @@ class Launcher(QMainWindow):
                 current = "dx12"
             combo.setCurrentIndex(max(0, combo.findData(current)))
         self.keyboard.setChecked(self.prefs.variables.get("PS2_KEYBOARD_WITH_PAD") == "1")
-        self.display.setCurrentIndex(int("--fullscreen" in self.prefs.arguments))
-        self.argument_box.setPlainText("\n".join(
-            arg for arg in self.prefs.arguments if arg not in ("--window", "--fullscreen")))
+        try:
+            display, arguments = split_display(self.prefs.arguments)
+        except SettingsError:
+            display, arguments = [], self.prefs.arguments
+        self.display.setCurrentIndex(int("--fullscreen" in display))
+        self.argument_box.setPlainText("\n".join(arguments))
         self.loading = False
 
     def persist(self):
@@ -284,11 +289,8 @@ class Launcher(QMainWindow):
             return False
         try:
             path = self.setup.settings
-            current = path.read_bytes() if path.exists() else None
-            if current != self.snapshot:
-                raise SettingsError("play.conf changed outside the launcher. Reload settings in Advanced.")
-            write_settings(path, self.prefs)
-            self.snapshot = path.read_bytes()
+            validate_runner_args(self.prefs.arguments)
+            self.snapshot = write_settings(path, self.prefs, expected=settings_revision(self.snapshot))
         except (SettingsError, OSError) as error:
             self.set_message(str(error), error=True)
             return False
@@ -302,9 +304,20 @@ class Launcher(QMainWindow):
             if not self.persist():
                 self.prefs.options[key] = old
                 self.load_controls()
+            elif profile(self.prefs.options) != self.profile_before_change(key, old):
+                self.ready_state = False
+                self.refresh()
+                if self.validated:
+                    self.start("probe")
+
+    def profile_before_change(self, key, old):
+        return profile({**self.prefs.options, key: old})
 
     def store_env(self, key, value):
         if not self.loading:
+            if value not in MANAGED_ENV[key]:
+                self.set_message(f"Unsupported value for {key}.", error=True)
+                return
             old = self.prefs.variables.copy()
             if value:
                 self.prefs.variables[key] = value
@@ -318,7 +331,11 @@ class Launcher(QMainWindow):
         if self.loading:
             return
         old = self.prefs.arguments
-        self.prefs.arguments = [arg for arg in old if arg not in ("--window", "--fullscreen")]
+        try:
+            _, self.prefs.arguments = split_display(old)
+        except SettingsError as error:
+            self.set_message(str(error), error=True)
+            return
         if self.display.currentData():
             self.prefs.arguments.insert(0, "--fullscreen")
         if not self.persist():
@@ -328,10 +345,15 @@ class Launcher(QMainWindow):
     def save_arguments(self):
         old = self.prefs.arguments
         args = [line.strip() for line in self.argument_box.toPlainText().splitlines() if line.strip()]
-        if "--fullscreen" in args or "--window" in args:
-            self.set_message("Choose the display mode on the Graphics tab.", error=True)
+        try:
+            display, _ = split_display(old)
+            display_in_editor, _ = split_display(args)
+            if display_in_editor:
+                raise SettingsError("Choose the display mode on the Graphics tab.")
+            validate_runner_args(args)
+        except SettingsError as error:
+            self.set_message(str(error), error=True)
             return False
-        display = [arg for arg in old if arg in ("--window", "--fullscreen")]
         self.prefs.arguments = display + args
         if self.prefs.arguments == old:
             return True
@@ -348,11 +370,12 @@ class Launcher(QMainWindow):
         try:
             if path.exists():
                 shutil.copy2(path, path.with_name(f"play.conf.backup-{time.time_ns()}"))
-            self.snapshot = path.read_bytes() if path.exists() else None
+            self.snapshot = settings_bytes(path)
             self.prefs = Preferences(image=self.prefs.image if self.config_valid else None)
             self.config_valid = True
             if self.persist():
                 self.load_controls()
+                self.ready_state = False
                 self.set_message("Settings reset. Save games are in the data folder.")
         except OSError as error:
             self.set_message(str(error), error=True)
@@ -370,8 +393,7 @@ class Launcher(QMainWindow):
 
     def refresh(self):
         busy = self.process is not None
-        ready = self.config_valid and self.validated and self.setup.ready(
-            self.prefs.image, self.prefs.options, QUICK_BUILD)
+        ready = self.config_valid and self.validated and self.ready_state
         self.tabs.setEnabled(not busy)
         for name in ("Setup", "Graphics", "Controls", "Gameplay", "Achievements"):
             index = next(i for i in range(self.tabs.count()) if self.tabs.tabText(i) == name)
@@ -399,26 +421,36 @@ class Launcher(QMainWindow):
         self.buffer = b""
         self.operation_error = None
         self.cancelled = False
-        self.output.clear()
+        if action in ("build", "rebuild"):
+            self.ready_state = False
+        if action != "probe":
+            self.output.clear()
         self.set_message({
             "inspect": "Validating the disc…", "login": "Signing in…",
             "build": "Preparing build…", "rebuild": "Preparing rebuild…", "play": "Preparing game…",
+            "probe": "Checking the installed profile…",
         }[action])
         self.process = process = QProcess(self)
         process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        environment = QProcessEnvironment.systemEnvironment()
+        environment.insert("NFSHP2_DATA", str(self.setup.data))
+        environment.insert("NFSHP2_UPSTREAM", str(self.setup.upstream))
+        process.setProcessEnvironment(environment)
         process.readyReadStandardOutput.connect(self.read_output)
         process.finished.connect(self.finished)
         process.errorOccurred.connect(self.process_error)
-        if secret is not None:
-            process.started.connect(lambda: self.send_credentials(process, secret))
+        process.started.connect(lambda: self.send_request(process, secret))
         python_args = [] if getattr(sys, "frozen", False) else [str(Path(__file__).with_name("main.py"))]
-        process.start(sys.executable, [*python_args, "--worker", action, *arguments])
+        process.start(sys.executable, [*python_args, "--worker", "--supervised", action, *arguments])
         self.refresh()
 
-    def send_credentials(self, process, secret):
-        process.write(json.dumps(secret).encode("utf-8"))
-        process.closeWriteChannel()
-        secret.clear()
+    def send_request(self, process, secret):
+        request = {"revision": settings_revision(self.snapshot)}
+        if secret is not None:
+            request["credentials"] = secret
+        process.write((json.dumps(request) + "\n").encode("utf-8"))
+        if secret is not None:
+            secret.clear()
 
     def sign_in(self):
         dialog = QDialog(self)
@@ -438,11 +470,26 @@ class Launcher(QMainWindow):
             self.start("login", secret=secret)
 
     def read_output(self):
-        raw = self.buffer + self.process.readAllStandardOutput().data()
-        lines = raw.split(b"\n")
-        self.buffer = lines.pop()
-        for line in lines:
-            self.handle_line(line)
+        process = self.process
+        chunk = bytes(process.read(256 * 1024))
+        lines = (self.buffer + chunk).split(b"\n")
+        self.buffer = lines.pop()[-16 * 1024:]
+        ordinary = []
+
+        def flush():
+            if ordinary:
+                self.output.appendPlainText("\n".join(ordinary))
+                ordinary.clear()
+
+        for line in lines[-2000:]:
+            if line.startswith((b"@nfshp2 ", b"== ")):
+                flush()
+                self.handle_line(line)
+            else:
+                ordinary.append(line[-16 * 1024:].decode("utf-8", errors="replace").rstrip("\r"))
+        flush()
+        if process.bytesAvailable():
+            QTimer.singleShot(0, lambda: self.read_output() if self.process is process else None)
 
     def handle_line(self, raw):
         line = raw.decode("utf-8", errors="replace").rstrip("\r")
@@ -455,6 +502,10 @@ class Launcher(QMainWindow):
             except ValueError:
                 pass
         if details:
+            if details["phase"] == "readiness":
+                self.ready_state = bool(details.get("ready"))
+                self.refresh()
+                return
             self.phase = details["phase"]
             if self.phase == "running":
                 self.set_message("Game is running. Quit from the game to return here.")
@@ -475,7 +526,9 @@ class Launcher(QMainWindow):
             self.finished(1, QProcess.ExitStatus.CrashExit)
 
     def finished(self, exit_code, exit_status):
-        self.read_output()
+        # Drain the remaining chunks while retaining a bounded display buffer.
+        while self.process.bytesAvailable():
+            self.read_output()
         if self.buffer:
             self.handle_line(self.buffer)
         self.process.deleteLater()
@@ -489,9 +542,12 @@ class Launcher(QMainWindow):
             self.prefs.image = self.pending_image
             if self.prefs.image == previous or self.persist():
                 self.validated = True
+                self.ready_state = False
                 self.set_message("Disc verified. Review your settings, then choose Play.")
             else:
                 self.prefs.image = previous
+        elif self.action == "probe":
+            self.set_message("Ready to play." if self.ready_state else "Build the selected profile or choose Play.")
         elif self.action == "login":
             self.set_message("Signed in to RetroAchievements.")
         elif self.action == "play":
@@ -501,12 +557,13 @@ class Launcher(QMainWindow):
         self.refresh()
         if self.closing:
             QTimer.singleShot(0, self.close)
+        elif self.action == "inspect" and self.validated and not exit_code and not self.cancelled:
+            QTimer.singleShot(0, lambda: self.start("probe"))
 
     def stop(self):
         if self.process and self.phase != "running":
             self.cancelled = True
-            if not cancel(self.process.processId()):
-                self.process.kill()
+            self.process.closeWriteChannel()
 
     def open_folder(self, path):
         if not path.is_dir():

@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """Prepare the community language-menu patch for the verified US executable."""
-import hashlib
-import importlib.util
-import os
 from pathlib import Path
 import struct
 import sys
+from nfshp2 import DISC_HASH as ELF_SHA256, Installation, SetupError
 
-ELF_SHA256 = '7335b8ed479481082c648958f4b5be4da65b74d042d0ab2f5237df801eafacc2'
 ADDRESSES = (0x0016F908, 0x001EEC0C)
 REPLACEMENT = 0x0000102D
 
@@ -26,14 +23,12 @@ def main():
     if len(sys.argv) != 2:
         sys.exit('Usage: python3 scripts/multilanguage.py /path/to/disc.iso')
     root = Path(__file__).resolve().parents[1]
-    local = Path(os.environ.get('NFSHP2_DATA', root / '.local'))
-    source = Path(os.environ.get('NFSHP2_UPSTREAM', local / 'ps2-native-recomp')) / 'scripts/pnach.py'
-    spec = importlib.util.spec_from_file_location('upstream_pnach', source)
-    pnach = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(pnach)
-    serial, _, data = pnach.read_program(sys.argv[1])
-    if serial != 'SLUS-20362' or hashlib.sha256(data).hexdigest() != ELF_SHA256:
-        sys.exit('The multilanguage patch supports only the verified US SLUS-20362 executable.')
+    setup = Installation(root=root)
+    local = setup.data
+    try:
+        _, data = setup.verified_program(Path(sys.argv[1]), ELF_SHA256)
+    except (OSError, SetupError) as error:
+        sys.exit(str(error))
     for address in ADDRESSES:
         offset = file_offset(data, address)
         # Both verified sites are calls. The full executable hash above checks

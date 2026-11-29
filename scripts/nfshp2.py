@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import hashlib
+import ast
 import importlib.util
 import json
 import os
@@ -13,6 +14,9 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from build_state import atomic_write, dependency_files, digest, ensure_dependency, native_image
 
 ROOT = Path(__file__).resolve().parents[1]
 REVISION = "998cbc152292d63a8d93c21bb449c5c8103f12ff"
@@ -43,9 +47,52 @@ DEFAULTS["achievements"] = True
 RUNTIME_PATCHES = (
     "runtime-compatibility", "controller-input", "controller-menu",
     "controller-menu-input", "controller-disconnect", "retroachievements",
-    "retroachievements-state", "wheel-input", "runtime-data-directory",
+    "retroachievements-state", "wheel-input", "runtime-data-directory", "windows-wheel-opt-in",
 )
-BUILD_ENV = ("CXX", "CC", "CXXFLAGS", "PS2_AVX2", "PS2_SHARED_RUNTIME")
+BUILD_ENV = ("CXX", "CC", "CXXFLAGS", "CFLAGS", "LDFLAGS", "CMAKE_PREFIX_PATH",
+             "PKG_CONFIG_PATH", "PS2_AVX2", "PS2_SHARED_RUNTIME")
+RUNNER_VALUES = frozenset(("--arg", "--frames", "--misses", "--language", "--patches",
+                           "--disc", "--game-dir", "--memcard", "--frames-dir", "--frame-at",
+                           "--press", "--axis", "--frame-every", "--save-state", "--load-state",
+                           "--record", "--replay", "--rtc", "--quick-dir"))
+RESERVED = frozenset(("--disc", "--game-dir", "--memcard", "--quick-dir", "--patches", "--widescreen"))
+DISPLAY_FLAGS = frozenset(("--window", "--fullscreen"))
+
+
+def runner_options(arguments):
+    index = 0
+    while index < len(arguments):
+        name = arguments[index]
+        end = index + (2 if name in RUNNER_VALUES else 1)
+        if end > len(arguments):
+            raise SettingsError(f"{name} requires a value.")
+        yield arguments[index:end]
+        index = end
+
+
+def validate_runner_args(arguments):
+    for option in runner_options(arguments):
+        if option[0].partition("=")[0] in RESERVED:
+            raise SettingsError(f"{option[0]} is managed by the installation.")
+
+
+def split_display(arguments):
+    display, remaining = [], []
+    for option in runner_options(arguments):
+        (display if option[0] in DISPLAY_FLAGS else remaining).extend(option)
+    return display, remaining
+
+
+def settings_bytes(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return b""
+
+
+def settings_revision(content):
+    return hashlib.sha256(content).hexdigest()
+
 
 
 class SetupError(Exception):
@@ -94,9 +141,6 @@ def parse_settings(content, path):
                     raise SettingsError(f"{location}: iso must be an absolute path to an .iso file")
                 prefs.image = image
         elif re.fullmatch(r"PS2_[A-Z0-9_]+", key):
-            if key in MANAGED_ENV and value.lower() not in MANAGED_ENV[key]:
-                choices = ", ".join(MANAGED_ENV[key][1:])
-                raise SettingsError(f"{location}: {key} must be blank or one of {choices}")
             prefs.variables.setdefault(key, value)
         elif key.startswith("PS2_"):
             raise SettingsError(f"{location}: invalid environment variable {key}")
@@ -105,16 +149,18 @@ def parse_settings(content, path):
     return prefs
 
 
-def read_settings(path):
-    if not path.exists():
-        return Preferences()
+def read_settings(path, expected=None):
+    snapshot = settings_bytes(path)
+    if expected is not None and settings_revision(snapshot) != expected:
+        raise SettingsError("play.conf changed outside the launcher. Reload settings in Advanced.")
     try:
-        return parse_settings(path.read_text(encoding="utf-8-sig"), path)
+        return parse_settings(snapshot.decode("utf-8-sig"), path)
     except UnicodeError as error:
         raise SettingsError(f"{path} could not be decoded as UTF-8.") from error
 
 
-def write_settings(path, prefs):
+def write_settings(path, prefs, expected=None):
+    validate_runner_args(prefs.arguments)
     entries = [("iso", str(prefs.image))] if prefs.image else []
     if set(prefs.options) != set(DEFAULTS) or any(type(on) is not bool for on in prefs.options.values()):
         raise SettingsError("Expected the supported boolean play options.")
@@ -128,7 +174,12 @@ def write_settings(path, prefs):
             raise SettingsError("Settings must fit on a single line.")
     content = "".join(f"{key} = {value}\n" for key, value in entries)
     parse_settings(content, path)
-    atomic_write(path, content.encode("utf-8"))
+    encoded = content.encode("utf-8")
+    with operation_lock(path.with_name(path.name + ".lock")):
+        if expected is not None and settings_revision(settings_bytes(path)) != expected:
+            raise SettingsError("play.conf changed outside the launcher. Reload settings in Advanced.")
+        atomic_write(path, encoded)
+    return encoded
 
 
 def profile(settings):
@@ -145,28 +196,24 @@ def flag_overrides(settings, args, keys):
     if "no_catchup" in keys:
         disabling["--with-catchup"] = "no_catchup"
     remaining = []
-    for index, arg in enumerate(args):
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if keys is DEFAULTS and arg in RUNNER_VALUES:
+            remaining.extend(args[index - 1:index + 1])
+            index += 1
+            continue
         if arg in enabling:
             settings[enabling[arg]] = True
         elif arg in disabling:
             settings[disabling[arg]] = False
         elif arg == "--" and keys is DEFAULTS:
-            remaining.extend(args[index + 1:])
+            remaining.extend(args[index:])
             break
         else:
             remaining.append(arg)
     return remaining
-
-
-def atomic_write(path, content):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
-        temporary = Path(output.name)
-    try:
-        temporary.write_bytes(content)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 @contextmanager
@@ -184,13 +231,16 @@ def operation_lock(path):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as error:
             raise SetupError("This installation is busy. Wait for the current operation to finish.") from error
-        yield
+        yield lock
 
 
-def load_script(filename):
+def load_script(filename, verified=None):
     spec = importlib.util.spec_from_file_location(filename.stem, filename)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    if verified is None:
+        spec.loader.exec_module(module)
+    else:
+        exec(compile(verified, str(filename), "exec"), module.__dict__)
     return module
 
 
@@ -205,6 +255,7 @@ class Installation:
                 "stdout": sys.stdout, "stderr": sys.stderr,
             }
         self.env = (os.environ if env is None else env).copy()
+        self.developer = self.env.get("NFSHP2_DEVELOPER") == "1"
         self.build_environment = {key: self.env.get(key) for key in BUILD_ENV}
         default = root / ".local"
         if not default.exists():
@@ -216,6 +267,7 @@ class Installation:
         self.data = Path(self.env["NFSHP2_DATA"]).expanduser().resolve() if "NFSHP2_DATA" in self.env else default
         self.upstream = Path(self.env.get("NFSHP2_UPSTREAM", self.data / "ps2-native-recomp")).resolve()
         self.portable = self.data / "toolchain"
+        self.windows_path_added = False
         self.settings = self.data / "play.conf"
         self.env.update(
             NFSHP2_DATA=self.data.as_posix(), NFSHP2_UPSTREAM=self.upstream.as_posix(),
@@ -267,6 +319,9 @@ class Installation:
                 raise SetupError(f"The toolchain script failed its checksum. Remove {bootstrap} and retry.")
             self.run([self.tool("powershell.exe"), "-NoProfile", "-ExecutionPolicy", "Bypass",
                       "-File", str(bootstrap), "-Dir", str(self.portable)])
+        if self.windows_path_added:
+            return
+        self.windows_path_added = True
         self.prepend("PATH", *(self.portable / entry for entry in (
             "llvm-mingw/bin", "cmake/bin", "ninja", "python",
             "mingit/cmd", "mingit/usr/bin", "busybox",
@@ -294,38 +349,53 @@ class Installation:
     def ensure_upstream(self):
         self.checkout(self.upstream, UPSTREAM_URL + ".git", REVISION)
 
-    def disc_reader(self):
-        upstream_reader = self.upstream / "scripts/pnach.py"
-        if upstream_reader.is_file():
-            return upstream_reader
+    @contextmanager
+    def verified_reader(self):
         cached = self.data / "disc-reader" / REVISION
-        for name, digest in DISC_READER_HASHES.items():
+        sources = {}
+        for name, expected in DISC_READER_HASHES.items():
             target = cached / name
-            if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == digest:
-                continue
-            url = f"https://raw.githubusercontent.com/exoteric33/ps2-native-recomp/{REVISION}/scripts/{name}"
-            try:
-                with urllib.request.urlopen(url, timeout=30) as response:
-                    content = response.read(1 << 20).replace(b"\r\n", b"\n")
-            except OSError as error:
-                raise SetupError("Could not download the pinned disc reader. Check your connection and retry.") from error
-            if hashlib.sha256(content).hexdigest() != digest:
-                raise SetupError("The pinned disc reader failed its checksum.")
-            atomic_write(target, content)
-        return cached / "pnach.py"
+            candidates = (target, self.upstream / "scripts" / name)
+            for candidate in candidates:
+                if candidate.is_file():
+                    content = candidate.read_bytes().replace(b"\r\n", b"\n")
+                    if hashlib.sha256(content).hexdigest() == expected:
+                        break
+            else:
+                url = f"https://raw.githubusercontent.com/exoteric33/ps2-native-recomp/{REVISION}/scripts/{name}"
+                try:
+                    with urllib.request.urlopen(url, timeout=30) as response:
+                        content = response.read(1 << 20).replace(b"\r\n", b"\n")
+                except OSError as error:
+                    raise SetupError("Could not download the pinned disc reader. Check your connection and retry.") from error
+                if hashlib.sha256(content).hexdigest() != expected:
+                    raise SetupError(f"The pinned disc reader failed its checksum: {name}")
+            if not target.is_file() or target.read_bytes() != content:
+                atomic_write(target, content)
+            sources[name] = content
+        # Upstream loads disc.py by filename. Give its import machinery a fresh,
+        # private directory so an old bytecode cache cannot override verified text.
+        with tempfile.TemporaryDirectory(prefix="disc-reader-", dir=cached) as temporary:
+            folder = Path(temporary)
+            for name, content in sources.items():
+                (folder / name).write_bytes(content)
+            reader = load_script(folder / "pnach.py", sources["pnach.py"])
+            yield reader
 
     def inspect_disc(self, image):
-        image = image.resolve()
+        return self.verified_program(image, DISC_HASH)[0]
+
+    def verified_program(self, image, expected_hash):
         if image.suffix.lower() != ".iso" or not image.is_file():
             raise SettingsError("Select an existing, unpacked PS2 .iso disc image.")
-        reader = load_script(self.disc_reader())
-        try:
-            serial, program, data = reader.read_program(str(image))
-        except reader.Problem as error:
-            raise SettingsError(str(error)) from error
-        if serial != DISC_SERIAL or hashlib.sha256(data).hexdigest() != DISC_HASH:
+        with self.verified_reader() as reader:
+            try:
+                serial, program, data = reader.read_program(str(image.resolve()))
+            except reader.Problem as error:
+                raise SettingsError(str(error)) from error
+        if serial != DISC_SERIAL or hashlib.sha256(data).hexdigest() != expected_hash:
             raise SettingsError("Unsupported disc. Use the verified US PS2 SLUS-20362 revision (CRC 1D2818AF).")
-        return program
+        return program, data
 
     def helper(self, file, *args, cwd=None):
         python = self.tool("python.exe") if self.windows else shutil.which("python3", path=self.env["PATH"])
@@ -362,120 +432,247 @@ class Installation:
 
     def disc_identity(self, image):
         image = image.resolve()
-        stat = image.stat()
-        return {"path": str(image), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+        info = image.stat()
+        return {"path": str(image), "size": info.st_size, "mtime_ns": info.st_mtime_ns}
+
+    def disc_record(self, game):
+        try:
+            record = json.loads((game / ".nfshp2-disc.json").read_bytes())
+            return record if isinstance(record, dict) else {}
+        except (OSError, ValueError):
+            return {}
 
     def disc_matches(self, image, game):
         stored = game / "disc.iso"
-        if not stored.is_file():
+        if not stored.is_file() or not image.is_file():
             return False
         if image.samefile(stored):
             return True
-        try:
-            record = json.loads((game / ".nfshp2-disc.json").read_text(encoding="utf-8"))
-            return record == [self.disc_identity(image), self.disc_identity(stored)]
-        except (OSError, ValueError):
-            return False
+        record = self.disc_record(game)
+        return record.get("source") == self.disc_identity(image) and record.get("stored") == self.disc_identity(stored)
 
-    def bind_windows_disc(self, image, game):
-        """Upstream's Windows hardlink otherwise fails across drives."""
-        if not self.windows or (game / "disc.iso").exists():
-            return
+    def bind_disc(self, image, game):
+        image = image.resolve()
         game.mkdir(parents=True, exist_ok=True)
         stored = game / "disc.iso"
-        try:
-            os.link(image, stored)
-        except OSError:
-            print("== Copying the disc to local storage (hardlink unavailable)", flush=True)
+        filename = game / ".nfshp2-disc.json"
+        record = self.disc_record(game)
+        if (self.disc_matches(image, game) and record.get("source") == self.disc_identity(image)
+                and record.get("stored") == self.disc_identity(stored) and record.get("sha256")):
+            return record["sha256"]
+        source = self.disc_identity(image)
+        print("== Verifying disc content", flush=True)
+        checksum = digest(image)
+        if record.get("sha256") and record["sha256"] != checksum:
+            raise SetupError("This profile is bound to different disc content. Use a separate data directory.")
+        if stored.is_file() and not image.samefile(stored):
+            if digest(stored) != checksum:
+                raise SetupError("This profile is bound to different disc content. Use a separate data directory.")
+        elif stored.is_symlink() and not stored.exists() and record.get("sha256") != checksum:
+            raise SetupError("Cannot verify the old disc behind the broken link. Restore it first or use a separate data directory.")
+        if not stored.is_file() or (stored.is_symlink() and not image.samefile(stored)):
             temporary = game / ".disc.iso.copy"
-            original = self.disc_identity(image)
+            temporary.unlink(missing_ok=True)
             try:
-                shutil.copyfile(image, temporary)
-                if self.disc_identity(image) != original:
-                    raise SetupError("The selected disc changed during copying. Select a stable image and retry.")
-                copy = self.disc_identity(temporary)
-                copy["path"] = str(stored.resolve())
-                atomic_write(game / ".nfshp2-disc.json", json.dumps([original, copy]).encode())
+                if self.windows:
+                    try:
+                        os.link(image, temporary)
+                    except OSError:
+                        print("== Copying the disc to local storage (hardlink unavailable)", flush=True)
+                        shutil.copyfile(image, temporary)
+                        if digest(temporary) != checksum:
+                            raise SetupError("The disc changed during copying. Retry with a stable image.")
+                else:
+                    temporary.symlink_to(image)
+                if self.disc_identity(image) != source:
+                    raise SetupError("The selected disc changed during verification.")
                 temporary.replace(stored)
             finally:
                 temporary.unlink(missing_ok=True)
+        if self.disc_identity(image) != source:
+            raise SetupError("The selected disc changed during verification.")
+        atomic_write(filename, json.dumps({
+            "source": source, "stored": self.disc_identity(stored), "sha256": checksum,
+        }).encode())
+        return checksum
+
+    def toolchain_stamp(self, runner):
+        cache = runner.with_name("CMakeCache.txt").read_text(encoding="utf-8")
+        entries = dict(re.findall(r"^(CMAKE_(?:CXX_COMPILER|C_COMPILER|MAKE_PROGRAM)):[^=]+=(.*)$", cache, re.M))
+        if not {"CMAKE_CXX_COMPILER", "CMAKE_MAKE_PROGRAM"} <= entries.keys():
+            raise SetupError("The compiler or build tool is missing from the build record.")
+        return {name: [value, digest(Path(value))] for name, value in entries.items()}
+
+    def avx2_support(self):
+        if os.name == "nt":
+            import ctypes
+            # PF_AVX2_INSTRUCTIONS_AVAILABLE, including OS support for AVX state.
+            return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))
+        try:
+            for line in Path("/proc/cpuinfo").read_text().splitlines():
+                if line.startswith("flags"):
+                    return "avx2" in line.split()
+        except OSError:
+            pass
+        return None
+
+    def dependency_stamp(self):
+        parent = self.upstream / "third_party"
+        receipts = ["wgpu-native"] + (["sdl2", "dxc"] if self.windows else [])
+        verified = {}
+        for name in receipts:
+            receipt = parent / f".nfshp2-{name}.json"
+            if not receipt.is_file() and name == "dxc":
+                continue
+            expected = json.loads(receipt.read_bytes())
+            if expected != dependency_files(parent / name):
+                raise SetupError(f"{name} installation changed. Rebuild to repair it.")
+            verified[name] = digest(receipt)
+        return verified
 
     def stamp(self, image, settings, port_args):
         files = [self.root / "patches" / (name + ".patch") for name in RUNTIME_PATCHES]
         files.extend(self.root / "src" / name for name in ("retroachievements.cpp", "retroachievements.hpp"))
         files.extend(self.root / "scripts" / name for name in (
-            "nfshp2.py", "apply-runtime-patches.py", "fetch-widescreen.py", "fetch-cheat.py", "multilanguage.py"))
+            "apply-runtime-patches.py", "fetch-widescreen.py", "fetch-cheat.py", "multilanguage.py", "build_state.py"))
+        # The active build recipe excludes configuration and launch functions.
+        module = ast.parse((self.root / "scripts/nfshp2.py").read_bytes())
+        cls = next(node for node in module.body if isinstance(node, ast.ClassDef) and node.name == "Installation")
+        recipe = ast.dump(ast.Module(body=[member for member in cls.body if getattr(member, "name", "") in (
+            "build", "patch_args", "prepare_dependencies", "windows_tools", "bind_disc")], type_ignores=[]))
+        runner = self.executable(settings)
         return {
-            "disc": self.disc_identity(image), "revision": REVISION, "platform": "windows" if self.windows else "linux",
+            "schema": 2, "disc": self.disc_identity(image), "revision": REVISION,
+            "machine": platform.machine().lower(), "windows": self.windows,
+            "cpu": platform.processor(), "avx2": self.avx2_support(),
             "profile": profile(settings), "args": list(port_args),
-            "env": self.build_environment,
-            "sources": {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in files},
+            "env": self.build_environment, "recipe": hashlib.sha256(recipe.encode()).hexdigest(),
+            "tools": self.toolchain_stamp(runner), "dependencies": self.dependency_stamp(),
+            "sources": {path.name: digest(path) for path in files},
         }
 
-    def ready(self, image, settings, port_args):
+    def runner_valid(self, runner):
+        if not self.windows and not os.access(runner, os.X_OK):
+            return False
+        if self.developer and runner.is_file() and not self.windows:
+            return True
+        return native_image(runner, self.windows) and (
+            not self.windows or native_image(runner.with_name("SDL2.dll"), True, library=True))
+
+    def ready(self, image, settings, port_args=None):
         runner = self.executable(settings)
         game = self.game_dir(settings)
         try:
-            stamp = json.loads(runner.with_name(".nfshp2-build.json").read_text(encoding="utf-8"))
-            program = stamp["program"]
-            return (not runner.with_name(".nfshp2-build-incomplete").exists()
-                    and runner.is_file() and (self.windows or os.access(runner, os.X_OK))
-                    and (not self.windows or runner.with_name("SDL2.dll").is_file())
-                    and self.disc_matches(image, game)
-                    and (game / "disc" / "SYSTEM.CNF").is_file()
-                    and (game / ("disc" if profile(settings) == "nfshp2" else "patched") / program).is_file()
-                    and (profile(settings) == "nfshp2" or (game / "patches.txt").is_file())
-                    and stamp["build"] == self.stamp(image, settings, port_args))
-        except (OSError, ValueError, KeyError, TypeError):
+            record = json.loads(runner.with_name(".nfshp2-build.json").read_text(encoding="utf-8"))
+            program = record["program"]
+            if not re.fullmatch(r"[A-Za-z0-9_.]+", program) or program in (".", ".."):
+                return False
+            args = record["build"]["args"] if port_args is None else port_args
+            if (runner.with_name(".nfshp2-build-incomplete").exists() or not self.runner_valid(runner)
+                    or not self.disc_matches(image, game)):
+                return False
+            artifacts = self.artifacts(runner, game, settings, program)
+            if record["artifacts"] != artifacts or record["build"] != self.stamp(image, settings, args):
+                return False
+            self.check_upstream()
+            self.apply_patches(check=True)
+            return True
+        except (OSError, ValueError, KeyError, TypeError, SetupError, subprocess.CalledProcessError):
             return False
+
+    def artifacts(self, runner, game, settings, program):
+        patched = profile(settings) != "nfshp2"
+        files = [runner, game / "disc/SYSTEM.CNF", game / "disc" / program]
+        if patched:
+            files.extend((game / "patched" / program, game / "patches.txt"))
+        if self.windows:
+            files.append(runner.with_name("SDL2.dll"))
+        for name in ("dxcompiler.dll", "dxil.dll"):
+            if runner.with_name(name).exists():
+                files.append(runner.with_name(name))
+        return {str(path.relative_to(self.upstream)): digest(path) for path in files}
 
     @contextmanager
     def lock(self):
-        with operation_lock(self.data / "operation.lock"), operation_lock(self.upstream.with_name(self.upstream.name + ".lock")):
-            yield
-
-    def build(self, image, settings, port_args, *, reuse=False):
-        image = image.resolve()
-        with self.lock():
-            if reuse and self.ready(image, settings, port_args):
-                return
-            if self.windows:
-                self.windows_tools(provision=True)
-            else:
-                self.linux_dependencies(build=True)
-            self.ensure_upstream()
-            program = self.inspect_disc(image)
-            stamp = self.stamp(image, settings, port_args)
+        with operation_lock(self.data / "operation.lock") as data, operation_lock(
+                self.upstream.with_name(self.upstream.name + ".lock")) as upstream:
             if not self.windows:
-                self.checkout(self.data / "rcheevos", "https://github.com/RetroAchievements/rcheevos.git", RA_REVISION)
-            game = self.game_dir(settings)
-            if (game / "disc.iso").exists() and not self.disc_matches(image, game):
-                raise SetupError("A different image is already configured. Select the original image or use a separate NFSHP2_DATA directory.")
-            if "--help" in port_args or "-h" in port_args:
-                self.bash("port.sh", profile(settings), image.as_posix(), "--help")
-                return
-            self.bind_windows_disc(image, game)
-            runner = self.executable(settings)
-            marker = runner.with_name(".nfshp2-build.json")
-            incomplete = runner.with_name(".nfshp2-build-incomplete")
-            atomic_write(incomplete, b"")
-            marker.unlink(missing_ok=True)
-            self.apply_patches()
-            arguments = list(port_args) + self.patch_args(image, settings)
-            runner.with_name(".port-config").unlink(missing_ok=True)
-            self.env.setdefault("PS2_JOBS", "4")
-            self.env.setdefault("CCACHE_DIR", str(self.data / "ccache"))
-            self.bash("setup.sh", "--native-only")
-            self.bash("port.sh", profile(settings), image.as_posix(), "--native-only", *arguments)
-            if not runner.is_file() or (self.windows and not runner.with_name("SDL2.dll").is_file()):
-                raise SetupError("Compilation did not produce the native runner and its required SDL2 library.")
-            if not self.disc_matches(image, game) or self.stamp(image, settings, port_args) != stamp:
-                raise SetupError("Build inputs changed during compilation. Retry the build.")
-            atomic_write(marker, json.dumps({"build": stamp, "program": program}).encode())
-            incomplete.unlink()
+                (self.data / ".ra-credentials.pending").unlink(missing_ok=True)
+            yield (data, upstream)
 
-    def apply_patches(self):
-        self.helper("apply-runtime-patches.py", self.upstream,
+    def prepare_dependencies(self):
+        parent = self.upstream / "third_party"
+        ensure_dependency(parent, "wgpu-native", ("lib/libwgpu_native.a", "include/webgpu/webgpu.h"),
+                          lambda: self.bash("fetch_wgpu.sh"))
+        if self.windows:
+            ensure_dependency(parent, "sdl2", ("lib/libSDL2.dll.a", "bin/SDL2.dll", "include/SDL2/SDL.h"),
+                              lambda: self.bash("fetch_sdl2.sh"))
+            try:
+                ensure_dependency(parent, "dxc", ("dxcompiler.dll", "dxil.dll"), lambda: self.bash("fetch_dxc.sh"))
+            except (OSError, subprocess.CalledProcessError):
+                print("DXC unavailable. Direct3D 12 can use the system shader compiler.", file=sys.stderr)
+
+    def check_upstream(self):
+        if self.windows:
+            self.windows_tools()
+        head = self.run([self.tool("git"), "-C", str(self.upstream), "rev-parse", "HEAD"], capture_output=True).stdout
+        if head.decode().strip() != REVISION:
+            raise SetupError(f"The upstream checkout must be pinned to {REVISION}.")
+
+    def build(self, image, settings, port_args, *, reuse=False, held=False):
+        if not held:
+            with self.lock():
+                return self.build(image, settings, port_args, reuse=reuse, held=True)
+        if reuse and self.ready(image, settings, port_args):
+            return
+        if self.windows:
+            self.windows_tools(provision=True)
+        else:
+            self.linux_dependencies(build=True)
+        self.ensure_upstream()
+        program = self.inspect_disc(image)
+        if not self.windows:
+            self.checkout(self.data / "rcheevos", "https://github.com/RetroAchievements/rcheevos.git", RA_REVISION)
+            if not self.developer:
+                ra = self.run([self.tool("git"), "-C", str(self.data / "rcheevos"), "status",
+                               "--porcelain", "--untracked-files=all"], capture_output=True).stdout
+                if ra:
+                    raise SetupError("Unexpected local changes in the pinned rcheevos checkout.")
+        if "--help" in port_args or "-h" in port_args:
+            self.bash("port.sh", profile(settings), image.resolve().as_posix(), "--help")
+            return
+        game = self.game_dir(settings)
+        self.bind_disc(image, game)
+        source = self.disc_identity(image)
+        runner = self.executable(settings)
+        marker = runner.with_name(".nfshp2-build.json")
+        incomplete = runner.with_name(".nfshp2-build-incomplete")
+        atomic_write(incomplete, b"")
+        marker.unlink(missing_ok=True)
+        self.apply_patches()
+        arguments = list(port_args) + self.patch_args(image, settings)
+        self.prepare_dependencies()
+        runner.with_name(".port-config").unlink(missing_ok=True)
+        self.env.setdefault("PS2_JOBS", "4")
+        self.env.setdefault("CCACHE_DIR", str(self.data / "ccache"))
+        self.bash("setup.sh", "--native-only")
+        self.bash("port.sh", profile(settings), image.resolve().as_posix(), "--native-only", *arguments)
+        if not self.runner_valid(runner):
+            raise SetupError("Compilation did not produce a compatible native runner and its dependencies.")
+        if self.disc_identity(image) != source or not self.disc_matches(image, game):
+            raise SetupError("Build inputs changed during compilation. Retry the build.")
+        record = {"build": self.stamp(image, settings, port_args), "program": program,
+                  "artifacts": self.artifacts(runner, game, settings, program)}
+        atomic_write(marker, json.dumps(record).encode())
+        incomplete.unlink()
+
+    def apply_patches(self, *, check=False):
+        if check and self.developer:
+            return
+        flags = [] if self.developer else ["--verify"]
+        if check:
+            flags.append("--check")
+        self.helper("apply-runtime-patches.py", self.upstream, *flags,
                     *(self.root / "patches" / (name + ".patch") for name in RUNTIME_PATCHES))
 
     def patch_args(self, image, settings):
@@ -502,7 +699,9 @@ class Installation:
                 args += ["--pnach", patch.as_posix(), "--pnach-section", section]
         return args
 
-    def launch_command(self, settings, args, variables):
+    def launch_command(self, settings, args, variables, *, unmanaged=False):
+        if not unmanaged:
+            validate_runner_args(args)
         if self.windows:
             self.windows_tools()
         else:
@@ -548,7 +747,7 @@ class Installation:
             if settings["widescreen"]:
                 extra.append("--widescreen")
             extra.extend(("--patches", (game / "patches.txt").as_posix(), "--quick-dir", game.as_posix()))
-        if settings["nointro"] and not {"--load-state", "--replay"}.intersection(args):
+        if settings["nointro"] and not any(option[0] in ("--load-state", "--replay") for option in runner_options(args)):
             patch = self.helper("nointro.py", original.as_posix(), cwd=self.upstream)
             extra.extend(("--patches", patch.as_posix()))
         if settings["modern_controls"]:
@@ -562,16 +761,60 @@ class Installation:
         return [str(runner), elf.as_posix(), "--disc", (game / "disc.iso").as_posix(),
                 "--window", "--memcard", memcard.as_posix(), *extra, *args]
 
-    def play(self, settings, args, variables, *, replace=False):
-        command = self.launch_command(settings, args, variables)
+    def play(self, settings, args, variables, *, replace=False, locks=None, unmanaged=False, checked=False, **io):
+        if locks is None:
+            with self.lock() as held:
+                return self.play(settings, args, variables, replace=replace, locks=held, unmanaged=unmanaged, checked=checked, **io)
+        runner = self.executable(settings)
+        if not checked and runner.with_name(".nfshp2-build.json").is_file():
+            try:
+                record = json.loads(runner.with_name(".nfshp2-build.json").read_bytes())
+                image = Path(record["build"]["disc"]["path"])
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                raise SetupError("The build record is unreadable. Rebuild the selected profile.") from error
+            if not self.ready(image, settings):
+                raise SetupError("This build is invalid or outdated. Rebuild the selected profile.")
+        elif not checked and not self.developer:
+            raise SetupError("Build this profile first. Legacy builds need a one-time rebuild.")
+        command = self.launch_command(settings, args, variables, unmanaged=unmanaged)
         if replace and not self.windows:
+            for lock in locks:
+                os.set_inheritable(lock.fileno(), True)
             os.chdir(self.upstream)
             os.execve(command[0], command, self.env)
-        return subprocess.run(command, cwd=self.upstream, env=self.env, **self.child_options).returncode
+        result = subprocess.run(command, cwd=self.upstream, env=self.env, **{**self.child_options, **io})
+        return result.returncode
+
+    def release_launcher(self, args):
+        mode = args.pop(0) if args and args[0] in ("--prepare", "--play") else "auto"
+        if not args or args[0] in ("--help", "-h"):
+            print("Usage: nfshp2-launcher [--prepare|--play] DISC.iso [runner arguments]")
+            return 0 if args else 2
+        image = Path(args.pop(0)).absolute()
+        if image.suffix.lower() != ".iso" or not image.is_file() or (mode == "--prepare" and args):
+            raise SettingsError("Select an existing US PS2 ISO and provide runner arguments only when playing.")
+        with self.lock() as locks:
+            if self.settings.exists():
+                prefs = read_settings(self.settings)
+            else:
+                prefs = Preferences(options={**DEFAULTS, "widescreen": True, "multilanguage": True,
+                                             "modern_controls": True, "nointro": True}, arguments=["--fullscreen"])
+                write_settings(self.settings, prefs, expected=settings_revision(b""))
+            prefs.arguments.extend(flag_overrides(prefs.options, args, DEFAULTS))
+            validate_runner_args(prefs.arguments)
+            if mode != "--play":
+                self.build(image, prefs.options, QUICK_BUILD, reuse=mode == "auto", held=True)
+            if mode == "--prepare":
+                return 0
+            if not self.ready(image, prefs.options, QUICK_BUILD):
+                raise SetupError("Run nfshp2-launcher --prepare with this disc and profile first.")
+            return self.play(prefs.options, prefs.arguments, prefs.variables, replace=True, locks=locks, checked=True)
 
 
 def main(args):
     installation = Installation()
+    if args and args[0] == "release-launcher":
+        return installation.release_launcher(args[1:])
     if args == ["build", "--configured"]:
         prefs = read_settings(installation.settings)
         if not prefs.image:
@@ -592,10 +835,12 @@ def main(args):
         if args[1:2] == ["--ra-login"]:
             if installation.windows:
                 raise SetupError("RetroAchievements is available in the Linux runner. Windows play works without an account.")
-            return subprocess.call([sys.executable, str(ROOT / "scripts/ra-login.py"), str(installation.data / "ra-credentials")])
+            with installation.lock():
+                return subprocess.call([sys.executable, str(ROOT / "scripts/ra-login.py"), str(installation.data / "ra-credentials")])
         prefs = read_settings(installation.settings)
-        prefs.arguments.extend(flag_overrides(prefs.options, args[1:], DEFAULTS))
-        return installation.play(prefs.options, prefs.arguments, prefs.variables, replace=True)
+        unmanaged = args[1:2] == ["--unmanaged-runner-args"]
+        prefs.arguments.extend(flag_overrides(prefs.options, args[2:] if unmanaged else args[1:], DEFAULTS))
+        return installation.play(prefs.options, prefs.arguments, prefs.variables, replace=True, unmanaged=unmanaged)
     raise SettingsError("Usage: nfshp2.py {build|play} [arguments]")
 
 

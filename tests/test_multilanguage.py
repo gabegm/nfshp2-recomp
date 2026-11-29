@@ -10,6 +10,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import nfshp2
+
 
 class MultilanguageTests(unittest.TestCase):
     def setUp(self):
@@ -40,7 +43,14 @@ class MultilanguageTests(unittest.TestCase):
         for cached in self.source.parent.glob('__pycache__/*'):
             cached.unlink()
         self.helper.ELF_SHA256 = hashlib.sha256(data if trust_changed else bytes(self.data)).hexdigest()
-        with patch.object(sys, 'argv', ['multilanguage.py', 'synthetic.iso']), \
+        disc = self.source.with_name("disc.py")
+        disc.write_text("# synthetic companion", encoding="utf-8")
+        iso = self.root / "synthetic.iso"
+        iso.touch()
+        hashes = {path.name: hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+                  for path in (self.source, disc)}
+        with patch.object(nfshp2, 'DISC_READER_HASHES', hashes), \
+                patch.object(sys, 'argv', ['multilanguage.py', str(iso)]), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             self.helper.main()
         return Path(output.getvalue().strip())

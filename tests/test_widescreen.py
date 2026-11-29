@@ -13,6 +13,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import nfshp2
+
 
 class WidescreenFetchTests(unittest.TestCase):
     def setUp(self):
@@ -40,7 +43,15 @@ class WidescreenFetchTests(unittest.TestCase):
 
     def invoke(self, data=None):
         response = io.BytesIO(self.payload if data is None else data)
-        with patch.object(sys, 'argv', ['fetch-widescreen.py', 'synthetic.iso']), \
+        reader = self.root / ".local/ps2-native-recomp/scripts/pnach.py"
+        disc = reader.with_name("disc.py")
+        disc.write_text("# synthetic companion", encoding="utf-8")
+        iso = self.root / "synthetic.iso"
+        iso.touch()
+        hashes = {path.name: hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+                  for path in (reader, disc)}
+        with patch.object(nfshp2, 'DISC_READER_HASHES', hashes), \
+                patch.object(sys, 'argv', ['fetch-widescreen.py', str(iso)]), \
                 patch.object(self.helper.urllib.request, 'urlopen', return_value=response) as request, \
                 contextlib.redirect_stdout(io.StringIO()) as output, \
                 contextlib.redirect_stderr(io.StringIO()):
@@ -80,6 +91,7 @@ class WidescreenFetchTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b'modified cache')
 
 
+@unittest.skipIf(os.name == 'nt', 'Linux Bash launch entry point and POSIX executable fixtures.')
 class LauncherTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -87,7 +99,7 @@ class LauncherTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         scripts = self.root / 'scripts'
         scripts.mkdir()
-        for name in ('play.sh', 'nfshp2.py'):
+        for name in ('play.sh', 'nfshp2.py', 'build_state.py'):
             shutil.copy2(Path(__file__).resolve().parents[1] / 'scripts' / name, scripts / name)
         (scripts / 'nointro.py').write_text(
             'from pathlib import Path\nimport sys\n'
@@ -111,6 +123,7 @@ class LauncherTests(unittest.TestCase):
                      'nfshp2-modern', 'nfshp2-wide-lang-modern'):
             (upstream / 'games' / game / 'patches.txt').write_text('')
         self.environment = {k: v for k, v in os.environ.items() if not k.startswith('PS2_')}
+        self.environment['NFSHP2_DEVELOPER'] = '1'
 
     def launch(self, *args):
         return subprocess.run(['bash', str(self.root / 'scripts/play.sh'), *args],

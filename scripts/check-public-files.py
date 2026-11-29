@@ -4,6 +4,11 @@ import subprocess
 import sys
 
 allowed = {
+    'scripts/build_state.py',
+    'scripts/setup_inventory.py',
+    'patches/windows-wheel-opt-in.patch',
+    'launcher/inventory.py',
+    'tests/test_stabilisation.py',
     '.github/workflows/native.yml',
     'launcher/main.py',
     'launcher/window.py',

@@ -129,3 +129,10 @@
 !/launcher/requirements.txt
 !/launcher/THIRD_PARTY.md
 !/tests/test_launcher.py
+
+# Reviewed build hardening and package source.
+!/scripts/build_state.py
+!/scripts/setup_inventory.py
+!/patches/windows-wheel-opt-in.patch
+!/launcher/inventory.py
+!/tests/test_stabilisation.py
