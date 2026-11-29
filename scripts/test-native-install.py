@@ -121,7 +121,7 @@ def main():
         if os.name == "nt":
             # Before the build the PATH contains Windows and the caller's
             # Python only. The native toolchain must come from provisioning.
-            system = Path(env["SystemRoot"])
+            system = Path(env["SYSTEMROOT"])
             env["PATH"] = os.pathsep.join(map(str, (Path(sys.executable).parent, system / "System32", system)))
             for key in ("CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CMAKE_PREFIX_PATH", "MSYSTEM", "MSYS"):
                 env.pop(key, None)
