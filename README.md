@@ -226,6 +226,15 @@ patched executable, translated binary, runtime patch list and 16:9 display.
 Only the widescreen and HUD sections are enabled in this profile. The 60-fps
 hack and controller changes in the downloaded file are left disabled.
 
+The same PCSX2 file includes a one-instruction 60 FPS patch. An isolated
+native build booted and reached a Hot Pursuit race with it; in a scripted
+3,600-refresh run it produced about 3,470 pictures, versus about 2,770 without
+the patch. That confirms a higher render cadence in this test, but it does not
+establish real-time 60 FPS performance or race stability at higher render
+scales. PCSX2's suggested 130% EE overclock is an emulator setting and has no
+equivalent switch in this native runner. The patch is not part of the launcher
+profiles pending a sustained gameplay and timing test.
+
 The normal 4:3 build stays available with `bash scripts/play.sh --performance`.
 
 Both profiles use the same in-game memory card path, while widescreen quick
