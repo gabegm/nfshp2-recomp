@@ -238,7 +238,7 @@ events while the game is launched outside Steam; the runner filters duplicate
 game input from those events, but it cannot stop Steam's own keyboard overlay.
 See [Steam's non-Steam game instructions](https://help.steampowered.com/en/faqs/view/33E8-5EDF-24E6-4CFB).
 
-### Logitech G29 and G923 wheels (development branch)
+### Logitech G29 and G923 wheels (Linux preview)
 
 The Linux wheel input preview recognizes G29 PS3/PS4 mode (`046d:c24f`/`c260`),
 G923 PlayStation PC mode (`046d:c266`), and G923 Xbox PC mode (`046d:c26e`).
@@ -247,8 +247,8 @@ mode exposes no moving axes, switch it to PS3 mode. A G923 Xbox that appears
 as `046d:c26d` is still in console mode and must be switched to PC mode by
 the system before this mapping can use it. Build with `--modern-controls` to
 add setups E–H. The mapping sends steering to the PS2 left stick, accelerator
-to R2, brake to L2, and the wheel's face buttons and D-pad to PS2 buttons. Choose the
-game's **Setup E, F, G or H** in **Options → Controller → Configuration** for
+to R2, brake to L2, and the wheel's face buttons and D-pad to PS2 buttons.
+Choose the game's **Setup E, F, G or H** in **Options → Controller → Configuration** for
 analog pedals; setups A–D use the original face-button throttle and brake.
 The expected Linux axes are 0 for steering, 2 for accelerator and 3 for brake
 on G29 and G923 PlayStation; G923 Xbox uses axes 0, 1 and 2 instead. The
