@@ -238,27 +238,32 @@ events while the game is launched outside Steam; the runner filters duplicate
 game input from those events, but it cannot stop Steam's own keyboard overlay.
 See [Steam's non-Steam game instructions](https://help.steampowered.com/en/faqs/view/33E8-5EDF-24E6-4CFB).
 
-### Logitech G29 wheel (development branch)
+### Logitech G29 and G923 wheels (development branch)
 
-The Linux G29 input preview recognizes its PS3 and PS4 USB IDs when SDL exposes
-at least four axes. If PS4 mode exposes no moving axes, switch the wheel to
-PS3 mode. Build with `--modern-controls` to add setups E–H. It maps
-steering to the PS2 left stick, accelerator to R2, brake to L2, and the wheel's
-PlayStation face buttons and D-pad to the matching PS2 buttons. Choose the
+The Linux wheel input preview recognizes G29 PS3/PS4 mode (`046d:c24f`/`c260`),
+G923 PlayStation PC mode (`046d:c266`), and G923 Xbox PC mode (`046d:c26e`).
+The G923 is sold in separate PlayStation and Xbox editions. If a G29 in PS4
+mode exposes no moving axes, switch it to PS3 mode. A G923 Xbox that appears
+as `046d:c26d` is still in console mode and must be switched to PC mode by
+the system before this mapping can use it. Build with `--modern-controls` to
+add setups E–H. The mapping sends steering to the PS2 left stick, accelerator
+to R2, brake to L2, and the wheel's face buttons and D-pad to PS2 buttons. Choose the
 game's **Setup E, F, G or H** in **Options → Controller → Configuration** for
 analog pedals; setups A–D use the original face-button throttle and brake.
-The expected Linux axes are 0 for steering, 2 for accelerator, and 3 for
-brake. The wheel should occupy controller port 1. If Steam Input supplies a
+The expected Linux axes are 0 for steering, 2 for accelerator and 3 for brake
+on G29 and G923 PlayStation; G923 Xbox uses axes 0, 1 and 2 instead. The
+mapping detects pedal direction from the resting axis value when available.
+The wheel should occupy controller port 1. If Steam Input supplies a
 second virtual gamepad, disable Steam Input for this game during the wheel
 test. Set `PS2_PAD_LOG=1` before launch to log what reaches the PS2 pad.
 
 This preview maps a PC wheel to the game's ordinary PS2 controller port.
 It does not emulate a PS2 USB wheel or provide force feedback; gamepad rumble
-is suppressed for the G29. A custom SDL game controller mapping (through
+is suppressed for these wheels. A custom SDL game controller mapping (through
 `SDL_GAMECONTROLLERCONFIG` or `gamecontrollerdb.txt`) takes precedence over
-the built-in G29 mapping if the axes or buttons differ on a particular setup.
-The built-in mapping has a hardware-free virtual wheel test, but still needs
-a real G29 test before a release.
+the built-in wheel mapping if the axes or buttons differ on a particular setup.
+The built-in mappings have hardware-free virtual wheel tests, but still need
+real wheel tests before a release.
 
 If a controller that has been used in the current session disconnects, the
 quick menu opens and pauses the game. Reconnect it or another controller,

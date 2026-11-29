@@ -1,5 +1,5 @@
 diff --git a/host/pad_test.cpp b/host/pad_test.cpp
-index 3971426..c2c9b77 100644
+index 3971426..43608e6 100644
 --- a/host/pad_test.cpp
 +++ b/host/pad_test.cpp
 @@ -34,6 +34,14 @@ void pump() {
@@ -33,7 +33,7 @@ index 3971426..c2c9b77 100644
          plug(0);
          pump();
          axis(0, SDL_CONTROLLER_AXIS_LEFTX, -32768);
-@@ -335,10 +345,79 @@ int main() {
+@@ -335,10 +345,192 @@ int main() {
          pump();
          check(exchange(1, {0x01, 0x42, 0x00, 0x00, 0x00})[1] == 0xFF, "controller B pulled out: port 2 is empty again");
          check(buttons(poll_state(0)) == 0 && poll_state(0)[1] == 0x79, "port 1 is not disturbed");
@@ -110,121 +110,265 @@ index 3971426..c2c9b77 100644
 +        }
 +    }
 +
++    resume_after_disconnect();
++    std::printf("Logitech G923 Xbox wheel mapping (virtual SDL wheel)\n");
++    {
++        SDL_VirtualJoystickDesc desc;
++        SDL_zero(desc);
++        desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
++        desc.type = SDL_JOYSTICK_TYPE_WHEEL;
++        desc.naxes = 4;
++        desc.nbuttons = 24;
++        desc.nhats = 1;
++        desc.vendor_id = 0x046d;
++        desc.product_id = 0xc26e;
++        desc.name = "Logitech G923 Racing Wheel for Xbox One and PC";
++        Virtual wheel_feedback;
++        desc.userdata = &wheel_feedback;
++        desc.Rumble = on_rumble;
++        const int device = SDL_JoystickAttachVirtualEx(&desc);
++        SDL_Joystick *wheel = device >= 0 ? SDL_JoystickOpen(device) : nullptr;
++        check(wheel != nullptr, "virtual G923 Xbox can be attached: %s", SDL_GetError());
++        if (wheel) {
++            pump();
++            check(SDL_IsGameController(device), "G923 Xbox receives a gamepad mapping");
++            set_up_pad(0);
++            check(buttons(poll_state(0)) == 0, "unknown G923 pedal startup values do not press throttle or brake");
++            SDL_JoystickSetVirtualAxis(wheel, 1, 32767);
++            SDL_JoystickSetVirtualAxis(wheel, 2, 32767);
++            pump();
++            check(buttons(poll_state(0)) == 0, "G923 pedals at rest do not press throttle or brake");
++            SDL_JoystickSetVirtualAxis(wheel, 1, 0);
++            pump();
++            const auto throttle = poll_state(0);
++            check(buttons(throttle) == (1u << 9) && throttle[20] >= 120 && throttle[20] <= 136,
++                  "G923 Xbox axis 1 is analog throttle: buttons %04X, pressure %u", buttons(throttle), throttle[20]);
++            SDL_JoystickSetVirtualAxis(wheel, 1, 32767);
++            SDL_JoystickSetVirtualAxis(wheel, 2, -32768);
++            pump();
++            const auto brake = poll_state(0);
++            check(buttons(brake) == (1u << 8) && brake[19] == 255,
++                  "G923 Xbox axis 2 is analog brake: buttons %04X, pressure %u", buttons(brake), brake[19]);
++            SDL_JoystickSetVirtualAxis(wheel, 2, 32767);
++            SDL_JoystickSetVirtualButton(wheel, 0, SDL_PRESSED);
++            pump();
++            check(buttons(poll_state(0)) == (1u << 14), "G923 Xbox A reaches PS2 Cross");
++            SDL_JoystickSetVirtualButton(wheel, 0, SDL_RELEASED);
++            SDL_JoystickSetVirtualButton(wheel, 1, SDL_PRESSED);
++            pump();
++            check(buttons(poll_state(0)) == (1u << 13), "G923 Xbox B reaches PS2 Circle");
++            SDL_JoystickSetVirtualButton(wheel, 1, SDL_RELEASED);
++            SDL_JoystickSetVirtualHat(wheel, 0, SDL_HAT_UP);
++            pump();
++            check(buttons(poll_state(0)) == (1u << 4), "G923 Xbox D-pad reaches PS2 D-pad");
++            SDL_JoystickSetVirtualHat(wheel, 0, SDL_HAT_CENTERED);
++            pump();
++            poll_state(0, 1, 0xFF);
++            pump();
++            check(wheel_feedback.rumbles == 0, "gamepad rumble is not sent to G923 wheel motor");
++            poll_state(0, 0, 0);
++            pump();
++            const SDL_JoystickID id = SDL_JoystickInstanceID(wheel);
++            SDL_JoystickClose(wheel);
++            for (int i = 0; i < SDL_NumJoysticks(); ++i)
++                if (SDL_JoystickGetDeviceInstanceID(i) == id) { SDL_JoystickDetachVirtual(i); break; }
++            pump();
++            check(buttons(poll_state(0)) == 0, "G923 disconnect clears wheel input");
++        }
++    }
++
++    resume_after_disconnect();
++    std::printf("Logitech G923 PlayStation wheel mapping (virtual SDL wheel)\n");
++    {
++        SDL_VirtualJoystickDesc desc;
++        SDL_zero(desc);
++        desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
++        desc.type = SDL_JOYSTICK_TYPE_WHEEL;
++        desc.naxes = 4;
++        desc.nbuttons = 25;
++        desc.nhats = 1;
++        desc.vendor_id = 0x046d;
++        desc.product_id = 0xc266;
++        desc.name = "Logitech G923 Racing Wheel for PlayStation 4 and PC";
++        const int device = SDL_JoystickAttachVirtualEx(&desc);
++        SDL_Joystick *wheel = device >= 0 ? SDL_JoystickOpen(device) : nullptr;
++        check(wheel != nullptr, "virtual G923 PlayStation can be attached: %s", SDL_GetError());
++        if (wheel) {
++            pump();
++            check(SDL_IsGameController(device), "G923 PlayStation receives a gamepad mapping");
++            set_up_pad(0);
++            check(buttons(poll_state(0)) == 0, "unknown G923 PlayStation pedal values are gated");
++            SDL_JoystickSetVirtualAxis(wheel, 2, 32767);
++            SDL_JoystickSetVirtualAxis(wheel, 3, 32767);
++            pump();
++            SDL_JoystickSetVirtualAxis(wheel, 2, -32768);
++            pump();
++            check(buttons(poll_state(0)) == (1u << 9), "G923 PlayStation axis 2 is throttle");
++            SDL_JoystickSetVirtualAxis(wheel, 2, 32767);
++            SDL_JoystickSetVirtualAxis(wheel, 3, -32768);
++            pump();
++            check(buttons(poll_state(0)) == (1u << 8), "G923 PlayStation axis 3 is brake");
++            SDL_JoystickSetVirtualAxis(wheel, 3, 32767);
++            SDL_JoystickSetVirtualButton(wheel, 1, SDL_PRESSED);
++            pump();
++            check(buttons(poll_state(0)) == (1u << 15), "G923 PlayStation Square reaches PS2 Square");
++            SDL_JoystickSetVirtualButton(wheel, 1, SDL_RELEASED);
++            pump();
++            const SDL_JoystickID id = SDL_JoystickInstanceID(wheel);
++            SDL_JoystickClose(wheel);
++            for (int i = 0; i < SDL_NumJoysticks(); ++i)
++                if (SDL_JoystickGetDeviceInstanceID(i) == id) { SDL_JoystickDetachVirtual(i); break; }
++            pump();
++            check(buttons(poll_state(0)) == 0, "G923 PlayStation disconnect clears wheel input");
++        }
++    }
++
      std::printf("pad test: %d checks, %d failed\n", g_checks, g_failed);
      SDL_Quit();
      return g_failed ? 1 : 0;
 diff --git a/host/window.cpp b/host/window.cpp
-index 179c7f2..bded6b7 100644
+index 179c7f2..28fe209 100644
 --- a/host/window.cpp
 +++ b/host/window.cpp
-@@ -93,6 +93,8 @@ ps2sound::SoundPipe *g_pipe = nullptr;  // the game's sound: pushed by the emula
+@@ -93,6 +93,9 @@ ps2sound::SoundPipe *g_pipe = nullptr;  // the game's sound: pushed by the emula
  // the keyboard drives the first controller port along with the first game controller, a second one is player 2
  SDL_GameController *g_pads[2] = {};
  bool g_pad_used[2] = {};
-+bool g_g29_pads[2] = {};
-+bool g_g29_pedal_seen[2][2] = {};
++bool g_wheel_pads[2] = {};
++bool g_wheel_pedal_seen[2][2] = {};
++int g_wheel_pedal_axes[2][2] = {};
  bool g_disconnect_pause = false;
  // PS2_PAD_LOG=1 prints every change of what the two controller ports send to the game, and every rumble request
  bool g_pad_log = false;
-@@ -256,6 +258,9 @@ void rumble(int port) {
+@@ -256,6 +259,9 @@ void rumble(int port) {
      static Uint32 sent[2] = {};
      SDL_GameController *pad = g_pads[port];
      if (!pad) return;
 +    // Gamepad motor commands are not steering-wheel force feedback. Avoid
-+    // sending them to a G29 until there is a proper PS2 USB wheel bridge.
-+    if (g_g29_pads[port]) return;
++    // sending them to a wheel until there is a proper PS2 USB wheel bridge.
++    if (g_wheel_pads[port]) return;
      const std::uint16_t motors = ps2::pad_rumble(port);
      const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0);
      const bool weak = motors & 1u;
-@@ -285,6 +290,50 @@ const char *pad_kind(SDL_GameController *pad) {
+@@ -285,6 +291,77 @@ const char *pad_kind(SDL_GameController *pad) {
  
  const char *or_unknown(const char *name) { return name ? name : "a controller"; }
  
-+bool is_g29(int device) {
++struct WheelProfile {
++    const char *name;
++    int throttle_axis;
++    int brake_axis;
++    const char *buttons;
++};
++
++const WheelProfile *wheel_profile(int device) {
++    static constexpr WheelProfile g29{"G29", 2, 3,
++        "a:b0,b:b2,x:b1,y:b3,back:b8,start:b9,guide:b24,"};
++    static constexpr WheelProfile g923_ps{"G923 PlayStation", 2, 3,
++        "a:b0,b:b2,x:b1,y:b3,back:b8,start:b9,guide:b24,"};
++    static constexpr WheelProfile g923_xbox{"G923 Xbox", 1, 2,
++        "a:b0,b:b1,x:b2,y:b3,back:b7,start:b6,guide:b10,"};
++    if (SDL_JoystickGetDeviceVendor(device) != 0x046d) return nullptr;
 +    const Uint16 product = SDL_JoystickGetDeviceProduct(device);
-+    return SDL_JoystickGetDeviceVendor(device) == 0x046d && (product == 0xc24f || product == 0xc260);
++    if (product == 0xc24f || product == 0xc260) return &g29;
++    if (product == 0xc266) return &g923_ps;
++    if (product == 0xc26e) return &g923_xbox;
++    return nullptr;
 +}
 +
-+bool uses_default_g29_mapping(SDL_GameController *pad) {
++bool uses_default_wheel_mapping(SDL_GameController *pad) {
 +    char *mapping = SDL_GameControllerMapping(pad);
-+    const bool ours = mapping && std::string(mapping).find(",Logitech G29 wheel,") != std::string::npos;
++    const bool ours = mapping && std::string(mapping).find(",NFSHP2 wheel,") != std::string::npos;
 +    SDL_free(mapping);
 +    return ours;
 +}
 +
-+// SDL deliberately leaves wheels out of its gamepad database. Give a G29 a
++// SDL deliberately leaves wheels out of its gamepad database. Give known wheels a
 +// local mapping to the PS2 pad input path so its steering and separate pedals
 +// work without a Steam keyboard layout. A user-supplied SDL mapping wins.
-+void map_g29(int device) {
-+    if (!is_g29(device) || SDL_IsGameController(device)) return;
++void map_wheel(int device) {
++    const WheelProfile *profile = wheel_profile(device);
++    if (!profile || SDL_IsGameController(device)) return;
 +    SDL_Joystick *wheel = SDL_JoystickOpen(device);
 +    if (!wheel) {
-+        std::fprintf(stderr, "[wheel] cannot open G29: %s\n", SDL_GetError());
++        std::fprintf(stderr, "[wheel] cannot open %s: %s\n", profile->name, SDL_GetError());
 +        return;
 +    }
 +    const int axes = SDL_JoystickNumAxes(wheel);
-+    SDL_JoystickClose(wheel);
-+    if (axes < 4) {
-+        std::fprintf(stderr, "[wheel] G29 reports %d axes; need steering, throttle and brake. On Linux, try PS3 mode.\n", axes);
++    if (axes <= std::max(profile->throttle_axis, profile->brake_axis)) {
++        SDL_JoystickClose(wheel);
++        std::fprintf(stderr, "[wheel] %s reports %d axes; need steering, throttle and brake. Check PC mode.\n", profile->name, axes);
 +        return;
 +    }
++    Sint16 initial[2] = {};
++    const bool known[2] = {
++        SDL_JoystickGetAxisInitialState(wheel, profile->throttle_axis, &initial[0]) == SDL_TRUE,
++        SDL_JoystickGetAxisInitialState(wheel, profile->brake_axis, &initial[1]) == SDL_TRUE,
++    };
++    SDL_JoystickClose(wheel);
 +    char guid[33] = {};
 +    SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(device), guid, sizeof guid);
-+    // G29 Linux axes: 0 steering, 2 accelerator, 3 brake. The pedals
-+    // decrease from +32767 at rest; '~' reverses that for SDL triggers.
-+    // Face buttons follow the G29's PlayStation labels. The D-pad is hat 0.
-+    const std::string mapping = std::string(guid) + ",Logitech G29 wheel,"
-+        "a:b0,b:b2,x:b1,y:b3,back:b8,start:b9,guide:b24,"
++    // Raw G923 pedals decrease from +32767 at rest. Some drivers correct
++    // them before SDL sees them; their initial negative state identifies that.
++    const auto pedal = [&](int index, int axis) {
++        return std::string(index == 0 ? "righttrigger:a" : "lefttrigger:a") + std::to_string(axis) +
++               ((known[index] && initial[index] < -20000) ? "," : "~,");
++    };
++    const std::string mapping = std::string(guid) + ",NFSHP2 wheel," + profile->buttons +
 +        "leftshoulder:b5,rightshoulder:b4,"
-+        "dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,"
-+        "leftx:a0,lefttrigger:a3~,righttrigger:a2~,";
++        "dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,leftx:a0," +
++        pedal(0, profile->throttle_axis) + pedal(1, profile->brake_axis);
 +    if (SDL_GameControllerAddMapping(mapping.c_str()) < 0)
-+        std::fprintf(stderr, "[wheel] G29 mapping failed: %s\n", SDL_GetError());
++        std::fprintf(stderr, "[wheel] %s mapping failed: %s\n", profile->name, SDL_GetError());
 +    else
-+        std::fprintf(stderr, "[wheel] G29 mapped: steer axis 0, throttle axis 2, brake axis 3; choose in-game setup E-H for analog pedals\n");
++        std::fprintf(stderr, "[wheel] %s mapped: steer axis 0, throttle axis %d, brake axis %d; choose in-game setup E-H for analog pedals\n",
++                     profile->name, profile->throttle_axis, profile->brake_axis);
 +}
 +
  // a new controller takes the first free port, the second one plugs in player 2
  void open_pad(int device) {
      const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(device);
-@@ -295,6 +344,16 @@ void open_pad(int device) {
+@@ -295,6 +372,19 @@ void open_pad(int device) {
              g_pads[port] = SDL_GameControllerOpen(device);
              if (g_pads[port]) {
                  g_pad_used[port] = false;
-+                g_g29_pads[port] = is_g29(device);
-+                const bool default_mapping = g_g29_pads[port] && uses_default_g29_mapping(g_pads[port]);
-+                g_g29_pedal_seen[port][0] = g_g29_pedal_seen[port][1] = !default_mapping;
++                const WheelProfile *profile = wheel_profile(device);
++                g_wheel_pads[port] = profile != nullptr;
++                const bool default_mapping = g_wheel_pads[port] && uses_default_wheel_mapping(g_pads[port]);
++                g_wheel_pedal_seen[port][0] = g_wheel_pedal_seen[port][1] = !default_mapping;
 +                if (default_mapping) {
 +                    SDL_Joystick *wheel = SDL_GameControllerGetJoystick(g_pads[port]);
 +                    Sint16 initial = 0;
++                    g_wheel_pedal_axes[port][0] = profile->throttle_axis;
++                    g_wheel_pedal_axes[port][1] = profile->brake_axis;
 +                    for (int pedal = 0; pedal < 2; ++pedal)
-+                        if (SDL_JoystickGetAxisInitialState(wheel, pedal + 2, &initial) && std::abs(static_cast<int>(initial)) > 20000)
-+                            g_g29_pedal_seen[port][pedal] = true;
++                        if (SDL_JoystickGetAxisInitialState(wheel, g_wheel_pedal_axes[port][pedal], &initial) && std::abs(static_cast<int>(initial)) > 20000)
++                            g_wheel_pedal_seen[port][pedal] = true;
 +                }
                  std::fprintf(stderr, "[pad] %s (%s) in port %d\n", or_unknown(SDL_GameControllerName(g_pads[port])), pad_kind(g_pads[port]), port + 1);
              }
              else std::fprintf(stderr, "[pad] cannot open controller %d: %s\n", device, SDL_GetError());
-@@ -314,6 +373,8 @@ void close_pad(SDL_JoystickID id) {
+@@ -314,6 +404,8 @@ void close_pad(SDL_JoystickID id) {
          SDL_GameControllerClose(pad);
          pad = nullptr;
          g_pad_used[port] = false;
-+        g_g29_pads[port] = false;
-+        g_g29_pedal_seen[port][0] = g_g29_pedal_seen[port][1] = false;
++        g_wheel_pads[port] = false;
++        g_wheel_pedal_seen[port][0] = g_wheel_pedal_seen[port][1] = false;
          if (was_used) {
              g_disconnect_pause = true;
              open_menu("an active controller disconnected");
-@@ -821,8 +882,8 @@ void poll_port(int port) {
+@@ -821,8 +913,8 @@ void poll_port(int port) {
              g_pad_used[port] = true;
              pressure = static_cast<std::uint8_t>(std::max(1, v * 255 / 32767));
          };
 -        trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, kL2, l2);
 -        trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kR2, r2);
-+        if (!g_g29_pads[port] || g_g29_pedal_seen[port][1]) trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, kL2, l2);
-+        if (!g_g29_pads[port] || g_g29_pedal_seen[port][0]) trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kR2, r2);
++        if (!g_wheel_pads[port] || g_wheel_pedal_seen[port][1]) trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, kL2, l2);
++        if (!g_wheel_pads[port] || g_wheel_pedal_seen[port][0]) trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kR2, r2);
          if (lx == 0x80) lx = axis(pad, SDL_CONTROLLER_AXIS_LEFTX);
          if (ly == 0x80) ly = axis(pad, SDL_CONTROLLER_AXIS_LEFTY);
          if (rx == 0x80) rx = axis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
-@@ -1403,9 +1464,18 @@ void poll() {
+@@ -1403,9 +1495,18 @@ void poll() {
          }
          if (e.type == SDL_CONTROLLERDEVICEADDED) open_pad(e.cdevice.which);
          if (e.type == SDL_CONTROLLERDEVICEREMOVED) close_pad(e.cdevice.which);
@@ -233,12 +377,12 @@ index 179c7f2..bded6b7 100644
 -                         or_unknown(SDL_JoystickNameForIndex(e.jdevice.which)));
 +        if (e.type == SDL_JOYAXISMOTION) {
 +            for (int port = 0; port < 2; ++port)
-+                if (g_g29_pads[port] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pads[port])) == e.jaxis.which &&
-+                    (e.jaxis.axis == 2 || e.jaxis.axis == 3))
-+                    g_g29_pedal_seen[port][e.jaxis.axis - 2] = true;
++                if (g_wheel_pads[port] && g_pads[port] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pads[port])) == e.jaxis.which)
++                    for (int pedal = 0; pedal < 2; ++pedal)
++                        if (e.jaxis.axis == g_wheel_pedal_axes[port][pedal]) g_wheel_pedal_seen[port][pedal] = true;
 +        }
 +        if (e.type == SDL_JOYDEVICEADDED) {
-+            map_g29(e.jdevice.which);
++            map_wheel(e.jdevice.which);
 +            if (SDL_IsGameController(e.jdevice.which)) open_pad(e.jdevice.which);
 +            else std::fprintf(stderr, "[pad] %s is not used: SDL knows no button layout for it (docs/sound-pad.md: gamecontrollerdb.txt)\n",
 +                              or_unknown(SDL_JoystickNameForIndex(e.jdevice.which)));
@@ -246,18 +390,18 @@ index 179c7f2..bded6b7 100644
      }
      window_stage("reading the controllers");
      // A long press of Start opens the quick menu with one controller button.
-@@ -2003,8 +2073,13 @@ bool open_window(bool fullscreen) {
+@@ -2003,8 +2104,13 @@ bool open_window(bool fullscreen) {
      } else {
          std::fprintf(stderr, "[audio] no sound device: %s\n", SDL_GetError());
      }
-+    for (int i = 0; i < SDL_NumJoysticks(); ++i) map_g29(i);
++    for (int i = 0; i < SDL_NumJoysticks(); ++i) map_wheel(i);
 +    // A wheel already present at startup owns player 1 even if Steam's virtual
 +    // gamepad was enumerated first. Other pads can still take player 2.
 +    for (int i = 0; i < SDL_NumJoysticks(); ++i)
-+        if (is_g29(i) && SDL_IsGameController(i)) open_pad(i);
++        if (wheel_profile(i) && SDL_IsGameController(i)) open_pad(i);
      for (int i = 0; i < SDL_NumJoysticks(); ++i)
 -        if (SDL_IsGameController(i)) open_pad(i);
-+        if (!is_g29(i) && SDL_IsGameController(i)) open_pad(i);
++        if (!wheel_profile(i) && SDL_IsGameController(i)) open_pad(i);
      SDL_ShowCursor(SDL_DISABLE);  // no pointer over the game (the title bar and the window's edge still show it)
      g_notice_text = kStartNotice;
      std::fprintf(stderr, "[menu] the quick menu: F1%s on the keyboard, hold Select then press Start (or Guide) on a controller\n",
