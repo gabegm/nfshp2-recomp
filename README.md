@@ -238,6 +238,28 @@ events while the game is launched outside Steam; the runner filters duplicate
 game input from those events, but it cannot stop Steam's own keyboard overlay.
 See [Steam's non-Steam game instructions](https://help.steampowered.com/en/faqs/view/33E8-5EDF-24E6-4CFB).
 
+### Logitech G29 wheel (development branch)
+
+The Linux G29 input preview recognizes its PS3 and PS4 USB IDs when SDL exposes
+at least four axes. If PS4 mode exposes no moving axes, switch the wheel to
+PS3 mode. Build with `--modern-controls` to add setups E–H. It maps
+steering to the PS2 left stick, accelerator to R2, brake to L2, and the wheel's
+PlayStation face buttons and D-pad to the matching PS2 buttons. Choose the
+game's **Setup E, F, G or H** in **Options → Controller → Configuration** for
+analog pedals; setups A–D use the original face-button throttle and brake.
+The expected Linux axes are 0 for steering, 2 for accelerator, and 3 for
+brake. The wheel should occupy controller port 1. If Steam Input supplies a
+second virtual gamepad, disable Steam Input for this game during the wheel
+test. Set `PS2_PAD_LOG=1` before launch to log what reaches the PS2 pad.
+
+This preview maps a PC wheel to the game's ordinary PS2 controller port.
+It does not emulate a PS2 USB wheel or provide force feedback; gamepad rumble
+is suppressed for the G29. A custom SDL game controller mapping (through
+`SDL_GAMECONTROLLERCONFIG` or `gamecontrollerdb.txt`) takes precedence over
+the built-in G29 mapping if the axes or buttons differ on a particular setup.
+The built-in mapping has a hardware-free virtual wheel test, but still needs
+a real G29 test before a release.
+
 If a controller that has been used in the current session disconnects, the
 quick menu opens and pauses the game. Reconnect it or another controller,
 then choose **Resume**. An idle second controller can disconnect without

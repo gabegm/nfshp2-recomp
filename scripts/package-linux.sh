@@ -24,7 +24,7 @@ cp "$root/README.md" "$root/LICENSE" "$root/recomplauncher.json" "$stage/"
 for file in build.sh play.sh ra-login.py fetch-widescreen.py multilanguage.py nointro.py apply-runtime-patches.py; do
   cp "$root/scripts/$file" "$stage/scripts/"
 done
-for file in runtime-compatibility.patch controller-input.patch controller-menu.patch controller-menu-input.patch controller-disconnect.patch retroachievements.patch retroachievements-state.patch; do
+for file in runtime-compatibility.patch controller-input.patch controller-menu.patch controller-menu-input.patch controller-disconnect.patch retroachievements.patch retroachievements-state.patch wheel-input.patch; do
   cp "$root/patches/$file" "$stage/patches/"
 done
 cp "$root/src/retroachievements.cpp" "$root/src/retroachievements.hpp" "$stage/src/"

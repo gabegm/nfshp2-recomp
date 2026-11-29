@@ -79,7 +79,8 @@ python3 "$root/scripts/apply-runtime-patches.py" "$upstream" \
   "$root/patches/controller-menu-input.patch" \
   "$root/patches/controller-disconnect.patch" \
   "$root/patches/retroachievements.patch" \
-  "$root/patches/retroachievements-state.patch"
+  "$root/patches/retroachievements-state.patch" \
+  "$root/patches/wheel-input.patch"
 if [ "$wide" = 1 ]; then
   wide_patch=$(python3 "$root/scripts/fetch-widescreen.py" "$image")
   port_args+=(--widescreen --pnach "$wide_patch" --pnach-section 'Widescreen 16:9' --pnach-section 'HUD fixed for widescreen')

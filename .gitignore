@@ -48,6 +48,7 @@
 !/patches/controller-disconnect.patch
 !/patches/retroachievements.patch
 !/patches/retroachievements-state.patch
+!/patches/wheel-input.patch
 !/src/
 /src/*
 !/src/retroachievements.cpp

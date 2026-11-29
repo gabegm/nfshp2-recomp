@@ -36,6 +36,7 @@ allowed = {
     'patches/controller-input.patch', 'patches/controller-menu.patch',
     'patches/controller-menu-input.patch', 'patches/controller-disconnect.patch',
     'patches/retroachievements.patch', 'patches/retroachievements-state.patch',
+    'patches/wheel-input.patch',
     'patches/LICENSE.upstream',
     'patches/presentation-performance.patch',
     'patches/graphics-profiling.patch',
