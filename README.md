@@ -60,7 +60,7 @@ Supply your own lawfully obtained PS2 disc image:
 bash scripts/build.sh "/absolute/path/to/Need for Speed Hot Pursuit 2.iso"
 ```
 
-The script uses upstream revision `5d1ebbcf133cb3c31df75a294dbe38e30734c1ce`.
+The script uses upstream revision `998cbc152292d63a8d93c21bb449c5c8103f12ff`.
 Upstream downloads wgpu-native during setup. All upstream files, extracted game
 data, generated C++, binaries and exploration output stay under `.local/`.
 From this directory run `bash scripts/play.sh` (F1 shows controls).

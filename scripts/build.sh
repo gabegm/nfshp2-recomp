@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-revision=5d1ebbcf133cb3c31df75a294dbe38e30734c1ce
+revision=998cbc152292d63a8d93c21bb449c5c8103f12ff
 ra_revision=2ad0b8672f68a48148620164510b963039e49eb1
 upstream="${NFSHP2_UPSTREAM:-$root/.local/ps2-native-recomp}"
 if [ $# -lt 1 ] || [ ! -f "$1" ]; then
@@ -110,7 +110,7 @@ fi
 # Run from private storage: runtime caches, reports and saves also stay here.
 cd "$upstream"
 export PS2_JOBS="${PS2_JOBS:-4}"
-export CCACHE_DIR="$root/.local/ccache"
+export CCACHE_DIR="${CCACHE_DIR:-$root/.local/ccache}"
 bash scripts/setup.sh --native-only
 bash scripts/port.sh "$game" "$image" --native-only "${port_args[@]}"
 if [ "$wide" = 1 ] || [ "$multilanguage" = 1 ] || [ "$modern_controls" = 1 ]; then

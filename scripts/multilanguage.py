@@ -2,6 +2,7 @@
 """Prepare the community language-menu patch for the verified US executable."""
 import hashlib
 import importlib.util
+import os
 from pathlib import Path
 import struct
 import sys
@@ -25,7 +26,7 @@ def main():
     if len(sys.argv) != 2:
         sys.exit('Usage: python3 scripts/multilanguage.py /path/to/disc.iso')
     root = Path(__file__).resolve().parents[1]
-    source = root / '.local/ps2-native-recomp/scripts/pnach.py'
+    source = Path(os.environ.get('NFSHP2_UPSTREAM', root / '.local/ps2-native-recomp')) / 'scripts/pnach.py'
     spec = importlib.util.spec_from_file_location('upstream_pnach', source)
     pnach = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pnach)
