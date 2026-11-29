@@ -16,3 +16,33 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_installation.py'
       - if: runner.os == 'Windows'
         run: python scripts/test-native-install.py
+
+  launcher:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxcb-cursor0
+      - run: python -m pip install -r launcher/requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_launcher.py'
+      - run: python launcher/main.py --smoke-test
+      - run: python launcher/package.py --output "${{ runner.temp }}/launcher-dist"
+      - if: runner.os == 'Linux'
+        run: |
+          tar -xf "${{ runner.temp }}/launcher-dist/NFSHP2-Launcher-Linux-x64.tar.gz" -C "${{ runner.temp }}/launcher-dist"
+          "${{ runner.temp }}/launcher-dist/NFSHP2-Launcher/NFSHP2-Launcher" --smoke-test
+      - if: runner.os == 'Windows'
+        run: |
+          $dist = Join-Path $env:RUNNER_TEMP launcher-dist
+          Expand-Archive (Join-Path $dist NFSHP2-Launcher-Windows-x64.zip) $dist
+          $launcher = Join-Path $dist NFSHP2-Launcher/NFSHP2-Launcher.exe
+          $process = Start-Process -FilePath $launcher -ArgumentList '--smoke-test' -Wait -PassThru
+          exit $process.ExitCode

@@ -1,5 +1,6 @@
 """Shared local build and launch commands for NFSHP2."""
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 import hashlib
 import importlib.util
 import json
@@ -20,6 +21,16 @@ PORTABLE_HASH = "e7c27f50767b82e80936dd106b282300f69984a8338ca4ad6b69cd7ecafd810
 RA_REVISION = "2ad0b8672f68a48148620164510b963039e49eb1"
 DISC_HASH = "7335b8ed479481082c648958f4b5be4da65b74d042d0ab2f5237df801eafacc2"
 DISC_SERIAL = "SLUS-20362"
+DISC_READER_HASHES = {
+    "disc.py": "d73e665c36fa104d5faf9760cda24c863f8fa1a4850c36b45b3bf2a65edc0716",
+    "pnach.py": "5d62e3bb5c527207822f9771ab40dd335759378c77f34dfd8e1049d26a3769d5",
+}
+MANAGED_ENV = {
+    "PS2_GPU_BACKEND": ("", "vulkan", "dx12", "d3d12"),
+    "PS2_SCALE": ("", "1", "2", "3", "4"),
+    "PS2_KEYBOARD_WITH_PAD": ("", "0", "1"),
+}
+QUICK_BUILD = ("--no-explore",)
 PROFILES = {
     "widescreen": "wide",
     "multilanguage": "lang",
@@ -45,35 +56,79 @@ class SettingsError(SetupError):
     pass
 
 
-def read_settings(path):
-    settings, args, variables = DEFAULTS.copy(), [], {}
-    if path.exists():
-        for number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-            key, delimiter, value = line.partition("=")
-            key, value = key.strip(), value.strip()
-            location = f"{path}:{number}"
-            if not delimiter:
-                raise SettingsError(f"{location}: expected key=value")
-            if key in settings:
-                if value in ("1", "true", "yes", "on"):
-                    settings[key] = True
-                elif value in ("0", "false", "no", "off"):
-                    settings[key] = False
-                else:
-                    raise SettingsError(f"{location}: {key} must be true or false")
-            elif key == "arg":
-                if not value or "\0" in value:
-                    raise SettingsError(f"{location}: arg cannot be empty or contain NUL")
-                args.append(value)
-            elif re.fullmatch(r"PS2_[A-Z0-9_]+", key) and "\0" not in value:
-                variables.setdefault(key, value)
-            elif key.startswith("PS2_"):
-                raise SettingsError(f"{location}: invalid environment variable {key}")
+@dataclass
+class Preferences:
+    options: dict = field(default_factory=DEFAULTS.copy)
+    arguments: list = field(default_factory=list)
+    variables: dict = field(default_factory=dict)
+    image: Path | None = None
+
+
+def parse_settings(content, path):
+    prefs = Preferences()
+    for number, line in enumerate(content.splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        key, delimiter, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        location = f"{path}:{number}"
+        if not delimiter:
+            raise SettingsError(f"{location}: expected key=value")
+        if "\0" in value:
+            raise SettingsError(f"{location}: values cannot contain NUL")
+        if key in prefs.options:
+            if value in ("1", "true", "yes", "on"):
+                prefs.options[key] = True
+            elif value in ("0", "false", "no", "off"):
+                prefs.options[key] = False
             else:
-                raise SettingsError(f"{location}: unknown setting {key}")
-    return settings, args, variables
+                raise SettingsError(f"{location}: {key} must be true or false")
+        elif key == "arg":
+            if not value:
+                raise SettingsError(f"{location}: arg cannot be empty")
+            prefs.arguments.append(value)
+        elif key == "iso":
+            if value:
+                image = Path(value)
+                if not image.is_absolute() or image.suffix.lower() != ".iso":
+                    raise SettingsError(f"{location}: iso must be an absolute path to an .iso file")
+                prefs.image = image
+        elif re.fullmatch(r"PS2_[A-Z0-9_]+", key):
+            if key in MANAGED_ENV and value.lower() not in MANAGED_ENV[key]:
+                choices = ", ".join(MANAGED_ENV[key][1:])
+                raise SettingsError(f"{location}: {key} must be blank or one of {choices}")
+            prefs.variables.setdefault(key, value)
+        elif key.startswith("PS2_"):
+            raise SettingsError(f"{location}: invalid environment variable {key}")
+        else:
+            raise SettingsError(f"{location}: unknown setting {key}")
+    return prefs
+
+
+def read_settings(path):
+    if not path.exists():
+        return Preferences()
+    try:
+        return parse_settings(path.read_text(encoding="utf-8-sig"), path)
+    except UnicodeError as error:
+        raise SettingsError(f"{path} could not be decoded as UTF-8.") from error
+
+
+def write_settings(path, prefs):
+    entries = [("iso", str(prefs.image))] if prefs.image else []
+    if set(prefs.options) != set(DEFAULTS) or any(type(on) is not bool for on in prefs.options.values()):
+        raise SettingsError("Expected the supported boolean play options.")
+    if any(not re.fullmatch(r"PS2_[A-Z0-9_]+", key) for key in prefs.variables):
+        raise SettingsError("Expected PS2_ environment options.")
+    entries.extend((key, "true" if prefs.options[key] else "false") for key in DEFAULTS)
+    entries.extend(prefs.variables.items())
+    entries.extend(("arg", arg) for arg in prefs.arguments)
+    for _, value in entries:
+        if not isinstance(value, str) or re.search(r"[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]", value):
+            raise SettingsError("Settings must fit on a single line.")
+    content = "".join(f"{key} = {value}\n" for key, value in entries)
+    parse_settings(content, path)
+    atomic_write(path, content.encode("utf-8"))
 
 
 def profile(settings):
@@ -140,18 +195,25 @@ def load_script(filename):
 
 
 class Installation:
-    def __init__(self, root=ROOT, windows=None, env=None):
+    def __init__(self, root=ROOT, windows=None, env=None, hide_console=False):
         self.root = root
         self.windows = os.name == "nt" if windows is None else windows
+        self.child_options = {}
+        if os.name == "nt" and hide_console:
+            self.child_options = {
+                "creationflags": subprocess.CREATE_NO_WINDOW, "stdin": subprocess.DEVNULL,
+                "stdout": sys.stdout, "stderr": sys.stderr,
+            }
         self.env = (os.environ if env is None else env).copy()
         self.build_environment = {key: self.env.get(key) for key in BUILD_ENV}
         default = root / ".local"
-        if self.windows and not default.exists() and self.env.get("LOCALAPPDATA"):
-            default = Path(self.env["LOCALAPPDATA"]) / "NFSHP2 Recomp"
-        self.data = Path(self.env.get("NFSHP2_DATA", default)).expanduser().resolve()
-        # Keep Linux's .local symlink in runner arguments and environment paths.
-        if "NFSHP2_DATA" not in self.env and not self.windows:
-            self.data = default
+        if not default.exists():
+            if self.windows and self.env.get("LOCALAPPDATA"):
+                default = Path(self.env["LOCALAPPDATA"]) / "NFSHP2 Recomp"
+            elif not self.windows and (root / "NFSHP2-Launcher").is_file():
+                default = Path(self.env.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "nfshp2-recomp"
+        # Preserve the existing Linux installation symlink in runtime settings.
+        self.data = Path(self.env["NFSHP2_DATA"]).expanduser().resolve() if "NFSHP2_DATA" in self.env else default
         self.upstream = Path(self.env.get("NFSHP2_UPSTREAM", self.data / "ps2-native-recomp")).resolve()
         self.portable = self.data / "toolchain"
         self.settings = self.data / "play.conf"
@@ -180,7 +242,10 @@ class Installation:
         return path
 
     def run(self, command, **kwargs):
-        return subprocess.run(command, env=self.env, check=True, **kwargs)
+        if kwargs.get("capture_output"):
+            kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            del kwargs["capture_output"]
+        return subprocess.run(command, env=self.env, check=True, **{**self.child_options, **kwargs})
 
     def windows_tools(self, provision=False):
         if not self.windows:
@@ -229,11 +294,31 @@ class Installation:
     def ensure_upstream(self):
         self.checkout(self.upstream, UPSTREAM_URL + ".git", REVISION)
 
+    def disc_reader(self):
+        upstream_reader = self.upstream / "scripts/pnach.py"
+        if upstream_reader.is_file():
+            return upstream_reader
+        cached = self.data / "disc-reader" / REVISION
+        for name, digest in DISC_READER_HASHES.items():
+            target = cached / name
+            if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == digest:
+                continue
+            url = f"https://raw.githubusercontent.com/exoteric33/ps2-native-recomp/{REVISION}/scripts/{name}"
+            try:
+                with urllib.request.urlopen(url, timeout=30) as response:
+                    content = response.read(1 << 20).replace(b"\r\n", b"\n")
+            except OSError as error:
+                raise SetupError("Could not download the pinned disc reader. Check your connection and retry.") from error
+            if hashlib.sha256(content).hexdigest() != digest:
+                raise SetupError("The pinned disc reader failed its checksum.")
+            atomic_write(target, content)
+        return cached / "pnach.py"
+
     def inspect_disc(self, image):
         image = image.resolve()
         if image.suffix.lower() != ".iso" or not image.is_file():
             raise SettingsError("Select an existing, unpacked PS2 .iso disc image.")
-        reader = load_script(self.upstream / "scripts/pnach.py")
+        reader = load_script(self.disc_reader())
         try:
             serial, program, data = reader.read_program(str(image))
         except reader.Problem as error:
@@ -344,9 +429,14 @@ class Installation:
         except (OSError, ValueError, KeyError, TypeError):
             return False
 
+    @contextmanager
+    def lock(self):
+        with operation_lock(self.data / "operation.lock"), operation_lock(self.upstream.with_name(self.upstream.name + ".lock")):
+            yield
+
     def build(self, image, settings, port_args, *, reuse=False):
         image = image.resolve()
-        with operation_lock(self.data / "operation.lock"), operation_lock(self.upstream.parent / (self.upstream.name + ".lock")):
+        with self.lock():
             if reuse and self.ready(image, settings, port_args):
                 return
             if self.windows:
@@ -372,6 +462,7 @@ class Installation:
             marker.unlink(missing_ok=True)
             self.apply_patches()
             arguments = list(port_args) + self.patch_args(image, settings)
+            runner.with_name(".port-config").unlink(missing_ok=True)
             self.env.setdefault("PS2_JOBS", "4")
             self.env.setdefault("CCACHE_DIR", str(self.data / "ccache"))
             self.bash("setup.sh", "--native-only")
@@ -476,11 +567,17 @@ class Installation:
         if replace and not self.windows:
             os.chdir(self.upstream)
             os.execve(command[0], command, self.env)
-        return subprocess.run(command, cwd=self.upstream, env=self.env).returncode
+        return subprocess.run(command, cwd=self.upstream, env=self.env, **self.child_options).returncode
 
 
 def main(args):
     installation = Installation()
+    if args == ["build", "--configured"]:
+        prefs = read_settings(installation.settings)
+        if not prefs.image:
+            raise SettingsError(f"Select an ISO in the launcher or set iso in {installation.settings}.")
+        installation.build(prefs.image, prefs.options, QUICK_BUILD, reuse=True)
+        return 0
     if args and args[0] == "build":
         if len(args) < 2 or not Path(args[1]).is_file() or Path(args[1]).suffix.lower() != ".iso":
             raise SettingsError('Usage: build "/absolute/path/to/disc.iso" [profile flags] [port.sh options]')
@@ -496,9 +593,9 @@ def main(args):
             if installation.windows:
                 raise SetupError("RetroAchievements is available in the Linux runner. Windows play works without an account.")
             return subprocess.call([sys.executable, str(ROOT / "scripts/ra-login.py"), str(installation.data / "ra-credentials")])
-        settings, runtime_args, variables = read_settings(installation.settings)
-        runtime_args.extend(flag_overrides(settings, args[1:], DEFAULTS))
-        return installation.play(settings, runtime_args, variables, replace=True)
+        prefs = read_settings(installation.settings)
+        prefs.arguments.extend(flag_overrides(prefs.options, args[1:], DEFAULTS))
+        return installation.play(prefs.options, prefs.arguments, prefs.variables, replace=True)
     raise SettingsError("Usage: nfshp2.py {build|play} [arguments]")
 
 

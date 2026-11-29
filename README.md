@@ -13,6 +13,102 @@ x86-64** runners. Linux has been tested on Fedora-based systems. Steam Deck
 desktop mode uses the Linux instructions. macOS is outside the scope of this
 setup. You supply your own PS2 disc image and build the runner locally.
 
+### Standalone graphical launcher
+
+Extract the platform archive created by the packaging instructions below.
+On Windows open `NFSHP2-Launcher.exe`. On Linux, including Bazzite and Steam
+Deck desktop mode, open `NFSHP2-Launcher` from the file manager. Keep the
+executable, `_internal` folder and setup files together. The archive includes
+the GUI runtime. Linux still needs the [build prerequisites](#build-locally)
+to compile the game. Windows provisions its local toolchain on the first
+build.
+
+1. In **Setup**, choose your original US PS2 ISO. The launcher checks the
+   serial and executable hash and displays the verified disc revision.
+   First-time validation may download the pinned disc reader.
+2. Choose settings across the tabs. Widescreen, the language-menu unlock,
+   analog trigger layouts and the optional gameplay patches select a build
+   profile. Display mode, graphics API, resolution, input priority,
+   intro skipping and casual achievements apply at runtime. Select
+   an unlocked language or trigger layout in the game.
+3. Choose **Play** to build the selected profile if required, then start the
+   game. **Build** compiles without starting it. The progress indicator follows
+   setup and compilation stages. Details from the build and runner appear
+   beneath the settings. Use **Cancel** during validation or compilation.
+   While the game is running, quit inside the game so it can save normally.
+4. Use **Advanced** to rebuild the current profile, enter supported runner
+   arguments one per line, reload or reset settings, and open the data and
+   runner log folders. A reset makes a backup of `play.conf`. Linux users
+   can sign in on the **Achievements** tab. The password is sent over HTTPS,
+   and only the returned login token is kept in the private data folder.
+
+The launcher shares `play.conf` with the command line. `iso =` identifies
+the selected disc and can be used with `bash scripts/build.sh --configured`
+or `scripts\build.cmd --configured`. These commands use the same profile
+and build defaults as **Play**. A source checkout uses the existing `.local/`
+location on Linux. A standalone Linux archive defaults to
+`$XDG_DATA_HOME/nfshp2-recomp` or `~/.local/share/nfshp2-recomp`, and Windows
+uses `%LOCALAPPDATA%\NFSHP2 Recomp`. An existing `.local/` beside the launcher
+takes precedence. Use `NFSHP2_DATA` to share a specific installation with
+another checkout or to use a different drive.
+
+The first build reuses upstream setup and compilation with `--no-explore`.
+The launcher checks the completed build against the selected disc, profile,
+build options and setup sources. Profiles built before the build record was
+introduced may need a one-time rebuild. Runtime changes keep a matching
+build valid. Standard profiles use the existing memory card and controller
+settings. The cheat profiles still have separate cards.
+
+For a failed build, start with the last stage and compiler error in the
+output panel. On Bazzite and Steam Deck, use a local toolchain and SDL2
+development prefix if the host lacks development headers. If the Linux
+launcher cannot initialize Qt's platform plugin, check Wayland or X11
+support and the host XCB libraries, including `libxcb-cursor`.
+If a profile is bound to a different disc image, select the original image
+or use a separate data directory. The **Reload settings** action is useful
+after editing the shared file externally.
+
+#### Build the launcher and package it locally
+
+Use Python 3.13 x86-64 on the platform you want to package. Install the pinned
+launcher dependencies in a virtual environment. You can run the Qt UI from
+source without a game disc or the game compiler. Packaging downloads the
+upstream license texts and includes them alongside the runtime. See the
+[launcher runtime notices](launcher/THIRD_PARTY.md) before redistribution.
+
+Linux:
+
+```sh
+python3.13 -m venv /tmp/nfshp2-launcher-env
+/tmp/nfshp2-launcher-env/bin/python -m pip install -r launcher/requirements.txt
+/tmp/nfshp2-launcher-env/bin/python launcher/main.py
+/tmp/nfshp2-launcher-env/bin/python launcher/package.py --output ./dist
+```
+
+Windows PowerShell:
+
+```powershell
+py -3.13 -m venv .launcher-venv
+.\.launcher-venv\Scripts\python.exe -m pip install -r launcher/requirements.txt
+.\.launcher-venv\Scripts\python.exe launcher/main.py
+.\.launcher-venv\Scripts\python.exe launcher/package.py --output ./dist
+```
+
+The recipe produces `NFSHP2-Launcher-Windows-x64.zip` or
+`NFSHP2-Launcher-Linux-x64.tar.gz`. Build Linux packages on a distribution with
+a glibc version compatible with the target systems. Use a Linux filesystem
+that preserves the symlinks in the extracted archive.
+
+With the same Python environment, run
+`python -m unittest discover -s tests -p 'test_launcher.py'` and
+`python launcher/main.py --smoke-test`. Set `QT_QPA_PLATFORM=offscreen` on a
+headless host. To verify the full setup manually, select a US ISO whose path
+contains spaces and non-ASCII characters, build a profile, launch twice with a
+runtime-only setting changed, then change a build-time setting and verify the
+new profile is built. Check controller disconnect/reconnect, a short race,
+and memory card persistence after quitting. Repeat on native Windows with
+both Direct3D 12 and Vulkan, and on the target Steam Deck hardware.
+
 ### Windows build and play
 
 Install or unpack [Python 3.10+](https://www.python.org/downloads/windows/)

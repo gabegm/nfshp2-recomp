@@ -5,6 +5,13 @@ import sys
 
 allowed = {
     '.github/workflows/native.yml',
+    'launcher/main.py',
+    'launcher/window.py',
+    'launcher/worker.py',
+    'launcher/package.py',
+    'launcher/requirements.txt',
+    'launcher/THIRD_PARTY.md',
+    'tests/test_launcher.py',
     'scripts/nfshp2.py',
     'scripts/build.cmd',
     'scripts/play.cmd',

@@ -2,29 +2,24 @@
 """One-time RetroAchievements login; stores the API token outside Git."""
 import getpass
 import json
-import os
 from pathlib import Path
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
 
 
-def main() -> int:
-    if len(sys.argv) != 2:
-        print("Usage: ra-login.py CREDENTIALS_FILE", file=sys.stderr)
-        return 2
-    if not sys.stdin.isatty():
-        print("Run this command in a terminal so the password can be entered privately.", file=sys.stderr)
-        return 2
-    username = input("RetroAchievements username: ").strip()
-    if not username or "\n" in username:
-        print("A username is required.", file=sys.stderr)
-        return 2
-    password = getpass.getpass("RetroAchievements password: ")
+class LoginError(Exception):
+    pass
+
+
+def login(path, username, password):
+    username = username.strip()
+    if not username or any(char in username for char in "\r\n\0"):
+        raise LoginError("A valid username is required.")
     if not password:
-        print("A password is required.", file=sys.stderr)
-        return 2
+        raise LoginError("A password is required.")
     body = urllib.parse.urlencode({"r": "login2", "u": username, "p": password}).encode()
     request = urllib.request.Request(
         "https://retroachievements.org/dorequest.php",
@@ -35,23 +30,39 @@ def main() -> int:
         with urllib.request.urlopen(request, timeout=20) as response:
             result = json.load(response)
     except (OSError, urllib.error.URLError, ValueError) as error:
-        print(f"RetroAchievements login request failed: {error}", file=sys.stderr)
-        return 1
+        raise LoginError("RetroAchievements could not be reached. Check your connection and try again.") from error
     if not isinstance(result, dict) or not result.get("Success") or not result.get("Token"):
-        print(f"RetroAchievements login failed: {result.get('Error', 'unknown error')}", file=sys.stderr)
-        return 1
+        raise LoginError("RetroAchievements rejected the sign-in. Check your username and password.")
     name, token = result.get("User", username), result["Token"]
-    if not isinstance(name, str) or not isinstance(token, str) or "\n" in name or "\n" in token:
-        print("RetroAchievements returned invalid credentials.", file=sys.stderr)
-        return 1
-    path = Path(sys.argv[1])
+    if not all(isinstance(value, str) and value and not set(value).intersection("\r\n\0") for value in (name, token)):
+        raise LoginError("RetroAchievements returned invalid credentials.")
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, 0o600)
-    with os.fdopen(fd, "w") as output:
-        os.fchmod(output.fileno(), 0o600)
+    # Replace atomically and keep the token readable only by the user.
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as output:
+        temporary = Path(output.name)
         output.write(f"{name}\n{token}\n")
-    print(f"Signed in as {name}. Future runs of play.sh will enable casual achievements.")
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("Usage: ra-login.py CREDENTIALS_FILE", file=sys.stderr)
+        return 2
+    if not sys.stdin.isatty():
+        print("Run this command in a terminal so the password can be entered privately.", file=sys.stderr)
+        return 2
+    username = input("RetroAchievements username: ")
+    password = getpass.getpass("RetroAchievements password: ")
+    try:
+        login(sys.argv[1], username, password)
+    except (LoginError, OSError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    print("Signed in. Future runs enable casual achievements.")
     return 0
 
 

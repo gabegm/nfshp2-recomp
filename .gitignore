@@ -118,3 +118,14 @@
 !/.github/workflows/
 /.github/workflows/*
 !/.github/workflows/native.yml
+
+# Standalone launcher source and build recipe.
+!/launcher/
+/launcher/*
+!/launcher/main.py
+!/launcher/window.py
+!/launcher/worker.py
+!/launcher/package.py
+!/launcher/requirements.txt
+!/launcher/THIRD_PARTY.md
+!/tests/test_launcher.py

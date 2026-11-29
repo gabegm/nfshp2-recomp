@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 
@@ -33,7 +34,8 @@ def main():
         build = installation.upstream / "build/native-fixture"
         assert (build / "SDL2.dll").is_file()
         # No wgpu device needed to check that the PE and its DLLs can load.
-        assert installation.run([str(build / "ps2run.exe"), "--help"], capture_output=True).stdout
+        result = subprocess.run([str(build / "ps2run.exe")], env=installation.env, capture_output=True)
+        assert result.returncode == 2 and b"usage: ps2run" in result.stderr, result
 
 
 if __name__ == "__main__":
