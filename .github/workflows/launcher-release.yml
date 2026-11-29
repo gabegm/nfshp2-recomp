@@ -1,0 +1,139 @@
+name: Launcher release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing release tag, for example v0.3.0
+        required: true
+        type: string
+      draft:
+        description: Create a draft after both packages pass review
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: launcher-release-${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      revision: ${{ steps.commit.outputs.revision }}
+    steps:
+      - id: tag
+        name: Validate the release tag
+        env:
+          REQUESTED_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+        run: |
+          version_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$REQUESTED_TAG" =~ $version_pattern ]]; then
+            echo "A release tag must look like v1.2.3." >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$REQUESTED_TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.version }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: commit
+        name: Resolve the immutable source revision
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          revision=$(git rev-parse "refs/tags/$VERSION^{commit}")
+          test "$revision" = "$(git rev-parse HEAD)"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$revision" = "$(git rev-parse "$EVENT_SHA^{commit}")"
+          fi
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: source
+    uses: ./.github/workflows/native.yml
+    with:
+      version: ${{ needs.source.outputs.version }}
+      revision: ${{ needs.source.outputs.revision }}
+
+  verify:
+    if: github.event_name == 'push' || inputs.draft
+    needs: [source, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+      REVISION: ${{ needs.source.outputs.revision }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13.12'
+          architecture: x64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: launcher-*
+          path: release-input
+      - name: Verify both packages and assemble the versioned assets
+        run: |
+          python scripts/check-public-files.py
+          python launcher/release_assets.py assemble --version "$VERSION" --revision "$REVISION" \
+            --input release-input --output draft-assets
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: draft-assets
+          path: draft-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    if: github.event_name == 'push' || inputs.draft
+    needs: [source, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+      REVISION: ${{ needs.source.outputs.revision }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13.12'
+          architecture: x64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: draft-assets
+          path: draft-assets
+      - name: Recheck publication policy, checksums and redistribution
+        run: |
+          python scripts/check-public-files.py
+          python launcher/release_assets.py verify --version "$VERSION" --revision "$REVISION" --output draft-assets
+      - name: Create an unpublished GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq '.sha')" = "$REVISION"
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "A release or draft already exists for $VERSION. Inspect it before retrying." >&2
+            exit 1
+          fi
+          gh release create "$VERSION" draft-assets/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --title "NFSHP2 Recomp $VERSION" --notes-file launcher/RELEASE_NOTES.md

@@ -168,6 +168,63 @@ or pull requests. Native file dialogs, GPU rendering, physical wheel
 behaviour, real saves, and gameplay require desktop or hardware testing
 with a user-provided disc.
 
+### Maintainer releases
+
+The release workflow accepts `vMAJOR.MINOR.PATCH` tags. A tag push builds the
+tagged commit on both native CI target runners. Manual dispatch accepts an
+existing tag and defaults to preparation. Set `draft=true` to request a draft
+from a manual run. When both packages pass the same tests and match reviewed
+redistribution evidence, a separate job verifies the assets and creates one
+draft GitHub Release with the built-in workflow token. It refuses an existing
+release or draft and leaves promotion to the maintainer.
+
+The redistribution check currently blocks draft creation for both targets.
+Review the per-platform reports and resolve the outstanding obligations
+described in [launcher/THIRD_PARTY.md](launcher/THIRD_PARTY.md) before requesting
+a draft. Preparation still builds and checks both archives. Workflow reports
+are available even while delivery of the archives is gated.
+
+After review and approval, a maintainer can use the following commands later.
+Choose a new tag for the exact commit that should be released.
+
+```sh
+git push origin main
+version=v0.3.0
+git tag -a "$version" -m "NFSHP2 Recomp $version"
+git push origin "refs/tags/$version"
+```
+
+For a preparation-only run after the tag exists, use
+`gh workflow run launcher-release.yml -f version="$version"`. To request
+a draft from a manual run, add `-f draft=true`. Inspect the draft assets
+and release notes in GitHub or with `gh release view "$version"`. Download
+the draft assets to an empty directory and verify all of them with
+`sha256sum -c SHA256SUMS.txt`. On Windows, PowerShell
+`Get-FileHash -Algorithm SHA256 <archive>` prints an individual checksum
+for comparison. Publish the reviewed draft from GitHub or with
+`gh release edit "$version" --draft=false`. Public promotion remains a
+maintainer decision. A future workflow change could automate that policy
+after the same validation and review gates.
+
+To reproduce packages locally, check out the tagged source in a clean clone
+on each target OS, install the hash-locked GUI wheels, and run:
+
+```sh
+python launcher/check_package.py --version v0.3.0 --output dist
+```
+
+The release assets include versioned Windows and Linux launcher archives,
+checksums, notices, platform-specific inventories, and a separate
+`nfshp2-recomp-VERSION-Linux-x64.tar.gz` for RecompLauncher. Keep this final
+suffix and the setup-only archive format for its existing install contract.
+
+If a build fails, read the native build or package report for that platform
+and rerun after fixing it. Use a fresh tag for any source changes. If asset
+upload fails after GitHub creates the draft, inspect that draft and recover
+it explicitly. The workflow rejects a second publication attempt for the
+same tag. The Windows launcher is unsigned, so SmartScreen may display a
+reputation warning. Verify its archive checksum before running it.
+
 ### Windows build and play
 
 Install or unpack [Python 3.10+](https://www.python.org/downloads/windows/)

@@ -6,18 +6,24 @@ from importlib.metadata import distributions
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import posixpath
+import platform
 import subprocess
+import sys
+import sysconfig
+import stat
 import tarfile
 import zipfile
 
 from setup_inventory import GRAPHICAL
+from version_info import VERSION_FILE, commit_id, version_tag
 
 INVENTORY = "component-inventory.json"
 NOTICES = "THIRD_PARTY_NOTICES.txt"
 EVIDENCE = Path(__file__).with_name("redistribution-approvals.json")
 EXECUTABLES = {"NFSHP2-Launcher", "NFSHP2-Launcher.exe"}
-SPECIAL = EXECUTABLES | set(GRAPHICAL) | {INVENTORY, NOTICES, "version.json"}
+SPECIAL = EXECUTABLES | set(GRAPHICAL) | {INVENTORY, NOTICES, VERSION_FILE}
 FORBIDDEN = {".iso", ".chd", ".cso", ".elf", ".ps2", ".sav", ".state", ".pnach", ".pch"}
 COPYRIGHT_NAMES = {"COPYRIGHT", "LICENSE", "LICENSE.TXT", "COPYING", "NOTICE", "NOTICE.TXT"}
 
@@ -67,7 +73,20 @@ def provenance(source, installed):
                 result = subprocess.run(["dpkg-query", "-W", "-f=${Version}", name],
                                         capture_output=True, text=True, timeout=10)
                 return {"kind": "deb", "name": name, "version": result.stdout.strip() or None}
-    return {"kind": "unresolved", "filename": source.name}
+    runtime = {"kind": "unresolved", "filename": source.name}
+    if os.name == "nt" and source.suffix.lower() in (".dll", ".pyd"):
+        import pefile
+        try:
+            with pefile.PE(str(source), fast_load=True) as image:
+                image.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
+                if getattr(image, "VS_FIXEDFILEINFO", None):
+                    item = image.VS_FIXEDFILEINFO[0]
+                    runtime["fileVersion"] = ".".join(str(value) for value in (
+                        item.FileVersionMS >> 16, item.FileVersionMS & 0xFFFF,
+                        item.FileVersionLS >> 16, item.FileVersionLS & 0xFFFF))
+        except (OSError, pefile.PEFormatError):
+            pass
+    return runtime
 
 
 def component_records(stage, toc_path):
@@ -118,15 +137,49 @@ def evidence_for(platform_name, fingerprint):
     return approval
 
 
-def component_fingerprint(records):
-    files = (row for row in records if row["path"].startswith(("_internal/", "licenses/"))
-             and row["path"] != "_internal/base_library.zip")
-    return identity(sorted(files, key=lambda row: row["path"]))
+def embedded_modules(toc_path):
+    pyz = toc_path.with_name("PYZ-00.toc")
+    if not pyz.is_file():
+        return []
+    packages = installed_files()
+    stdlib = Path(sysconfig.get_path("stdlib")).resolve()
+    prefix = Path(sys.base_prefix).resolve()
+    project = Path(__file__).resolve().parents[1]
+    records = []
+    for part in ast.literal_eval(pyz.read_text(encoding="utf-8")):
+        if not isinstance(part, list):
+            continue
+        for name, path, kind in part:
+            if not path or not kind.startswith("PYMODULE"):
+                continue
+            source = Path(path).resolve()
+            if source in packages:
+                origin = provenance(source, packages)
+            elif source.is_relative_to(project):
+                origin = {"kind": "project"}
+            elif source.is_relative_to(stdlib) or (
+                    source.is_relative_to(prefix) and any(re.fullmatch(r"python\d+\.zip", p) for p in source.parts)):
+                origin = {"kind": "python-stdlib", "name": "CPython", "version": platform.python_version()}
+            else:
+                origin = {"kind": "unresolved", "filename": source.name}
+            records.append({"module": name, "component": origin})
+    return sorted(records, key=lambda entry: entry["module"])
+
+
+def component_fingerprint(records, modules=None):
+    files = sorted((row for row in records if row["path"].startswith(("_internal/", "licenses/"))
+                    and (modules is not None or row["path"] != "_internal/base_library.zip")),
+                   key=lambda row: row["path"])
+    if modules is None:
+        return identity(files)
+    return identity({"files": files, "embeddedPython": [
+        module for module in modules if module["component"]["kind"] != "project"]})
 
 
 def write_inventory(stage, toc, platform_name):
     records = component_records(stage, toc)
-    fingerprint = component_fingerprint(records)
+    modules = embedded_modules(toc)
+    fingerprint = component_fingerprint(records, modules)
     review = evidence_for(platform_name, fingerprint)
     notices = [
         "NFSHP2 Recomp launcher", "",
@@ -144,7 +197,7 @@ def write_inventory(stage, toc, platform_name):
     (stage / NOTICES).write_text("\n".join(notices) + "\n", encoding="utf-8")
     with (stage / NOTICES).open("rb") as stream:
         records.append({"path": NOTICES, "sha256": sha256(stream)})
-    data = {"format": 1, "platform": platform_name, "componentFingerprint": fingerprint,
+    data = {"format": 1, "platform": platform_name, "componentFingerprint": fingerprint, "embeddedPython": modules,
             "files": sorted(records, key=lambda row: row["path"])}
     (stage / INVENTORY).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
@@ -153,8 +206,12 @@ def write_inventory(stage, toc, platform_name):
 def archive_members(path):
     if path.suffix == ".zip":
         with zipfile.ZipFile(path) as archive:
-            yield ((entry.filename, entry.is_dir(), None, lambda entry=entry: archive.open(entry))
-                   for entry in archive.infolist())
+            def members():
+                for entry in archive.infolist():
+                    if stat.S_ISLNK(entry.external_attr >> 16):
+                        raise ValueError(f"Unsupported ZIP symlink: {entry.filename}")
+                    yield entry.filename, entry.is_dir(), None, lambda entry=entry: archive.open(entry)
+            yield members()
     else:
         with tarfile.open(path, "r:gz") as archive:
             def members():
@@ -168,6 +225,8 @@ def archive_members(path):
 def inspect_archive(path, *, require_review=False, expected_platform=None):
     seen, records = set(), {}
     inventory = None
+    metadata = None
+    notice = None
     with archive_members(path) as members:
         for name, directory, link, opener in members:
             parts = PurePosixPath(name).parts
@@ -192,8 +251,28 @@ def inspect_archive(path, *, require_review=False, expected_platform=None):
                 with opener() as stream:
                     if relative == INVENTORY:
                         inventory = json.load(stream)
+                    elif relative == NOTICES:
+                        raw = stream.read(262145)
+                        if len(raw) > 262144:
+                            raise ValueError("Invalid third-party notice size.")
+                        notice = raw.decode("utf-8")
+                        records[relative] = {"sha256": hashlib.sha256(raw).hexdigest()}
+                    elif relative == VERSION_FILE:
+                        raw = stream.read(8193)
+                        if len(raw) > 8192:
+                            raise ValueError("Invalid version metadata size.")
+                        metadata = json.loads(raw)
+                        records[relative] = {"sha256": hashlib.sha256(raw).hexdigest()}
                     else:
                         records[relative] = {"sha256": sha256(stream)}
+    for relative, data in records.items():
+        visited = {relative}
+        while "link" in data:
+            relative = posixpath.normpath(posixpath.join(posixpath.dirname(relative), data["link"]))
+            if relative in visited or relative not in records:
+                raise ValueError(f"Archive contains a dangling or recursive symlink: {relative}")
+            visited.add(relative)
+            data = records[relative]
     if not inventory or inventory.get("format") != 1:
         raise ValueError("Inventory missing or unsupported.")
     entries = inventory["files"]
@@ -204,11 +283,24 @@ def inspect_archive(path, *, require_review=False, expected_platform=None):
     if (platform_name != actual_platform or (expected_platform and actual_platform != expected_platform)
             or not (set(GRAPHICAL) | {NOTICES, exe, "licenses/LGPL-3.0-only.txt"}) <= records.keys()):
         raise ValueError("Package target or required content is invalid.")
+    required_licenses = {"licenses/CPython-LICENSE.txt", "licenses/PyInstaller-COPYING.txt", "licenses/GPL-3.0-only.txt"}
+    if any(re.match(r"(?:libssl|libcrypto)[-.]", PurePosixPath(name).name, re.I) for name in records):
+        required_licenses.add("licenses/OpenSSL-3-LICENSE.txt")
+    if not required_licenses <= records.keys():
+        raise ValueError("Package is missing required baseline license notices.")
     if len(expected) != len(entries) or expected != records:
         raise ValueError("Package contents do not match the inventory.")
-    fingerprint = component_fingerprint(entries)
+    fingerprint = component_fingerprint(entries, inventory.get("embeddedPython"))
     if inventory["componentFingerprint"] != fingerprint:
         raise ValueError("Component inventory fingerprint mismatch.")
+    if metadata is not None:
+        if metadata["version"] != "development":
+            version_tag(metadata["version"])
+            commit_id(metadata["commit"])
+        elif metadata["commit"] is not None:
+            commit_id(metadata["commit"])
+        inventory["buildMetadata"] = metadata
+    inventory["noticeText"] = notice
     if require_review and not evidence_for(platform_name, fingerprint):
         raise ValueError(f"Redistribution evidence missing for {platform_name} ({fingerprint}).")
     return inventory

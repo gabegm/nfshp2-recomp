@@ -4,6 +4,12 @@ import subprocess
 import sys
 
 allowed = {
+    'launcher/RELEASE_NOTES.md',
+    '.github/workflows/launcher-release.yml',
+    'launcher/version_info.py',
+    'launcher/release_assets.py',
+    'launcher/redistribution-approvals.json',
+    'tests/test_release_assets.py',
     'launcher/check_package.py',
     'scripts/build_state.py',
     'scripts/setup_inventory.py',

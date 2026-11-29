@@ -139,3 +139,11 @@
 
 # Native CI package validation source.
 !/launcher/check_package.py
+
+# Versioned release build and verification source.
+!/launcher/version_info.py
+!/launcher/release_assets.py
+!/launcher/redistribution-approvals.json
+!/tests/test_release_assets.py
+!/.github/workflows/launcher-release.yml
+!/launcher/RELEASE_NOTES.md

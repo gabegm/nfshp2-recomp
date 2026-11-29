@@ -17,6 +17,7 @@ def main():
     from PySide6.QtWidgets import QApplication, QMessageBox
     from nfshp2 import Installation
     from window import Launcher
+    from version_info import VERSION_FILE, read_metadata
 
     app = QApplication([sys.argv[0]])
     app.setApplicationName("Hot Pursuit 2 Recomp")
@@ -35,6 +36,12 @@ def main():
                 QMessageBox.warning(None, app.applicationName(), "The launcher is already open or the data folder is locked.")
                 return 1
         window = Launcher(setup)
+        metadata = read_metadata(ROOT / VERSION_FILE)
+        version = metadata["version"]
+        commit = metadata["commit"]
+        caption = f"{version} ({commit[:12]})" if commit else version
+        app.setApplicationVersion(version)
+        window.setWindowTitle(f"Hot Pursuit 2 Recomp · {caption}")
         window.show()
         if smoke:
             # Exercise the worker pipes too, even in the frozen Windows build.

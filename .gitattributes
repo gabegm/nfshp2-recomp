@@ -1,2 +1,5 @@
+# Portable archives must contain the same setup bytes on both build runners.
+* text=auto eol=lf
+
 # Unified patches contain context lines consisting of a single space.
 patches/*.patch -whitespace

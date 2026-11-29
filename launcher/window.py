@@ -481,11 +481,11 @@ class Launcher(QMainWindow):
                 self.output.appendPlainText("\n".join(ordinary))
                 ordinary.clear()
 
-        for line in lines[-2000:]:
+        for index, line in enumerate(lines):
             if line.startswith((b"@nfshp2 ", b"== ")):
                 flush()
                 self.handle_line(line)
-            else:
+            elif len(lines) - index <= 2000:
                 ordinary.append(line[-16 * 1024:].decode("utf-8", errors="replace").rstrip("\r"))
         flush()
         if process.bytesAvailable():
@@ -510,6 +510,7 @@ class Launcher(QMainWindow):
             if self.phase == "running":
                 self.set_message("Game is running. Quit from the game to return here.")
             elif self.phase == "building":
+                self.ready_state = False
                 self.set_message("Building the selected profile…")
             elif self.phase == "error":
                 self.operation_error = str(details.get("message", "The launcher worker reported an error."))

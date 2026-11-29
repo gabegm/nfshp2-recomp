@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(Path(__file__).resolve().parent)]
 from setup_inventory import stage as stage_setup
 from inventory import INVENTORY, NOTICES, inspect_archive, write_inventory
+from version_info import VERSION_FILE, archive_name, build_metadata, metadata_text
 
 NAME = "NFSHP2-Launcher"
 
@@ -75,6 +76,7 @@ def main():
     group.add_argument("--output", type=Path, help="folder for the portable archive")
     group.add_argument("--inspect", type=Path, help="verify an existing archive against its inventory")
     parser.add_argument("--require-reviewed", action="store_true", help="require matching redistribution evidence")
+    parser.add_argument("--version", default="", help="version tag for an exact-source release archive")
     args = parser.parse_args()
     if args.inspect:
         try:
@@ -87,9 +89,13 @@ def main():
         parser.error("--require-reviewed applies to --inspect")
     if platform.machine().lower() not in ("amd64", "x86_64") or sys.platform not in ("linux", "win32"):
         parser.error("Use Windows x86-64 or Linux x86-64 to build the corresponding package.")
+    target = "windows-x86_64" if os.name == "nt" else "linux-x86_64"
+    try:
+        metadata = build_metadata(ROOT, args.version)
+        filename = archive_name(target, args.version)
+    except (ValueError, subprocess.SubprocessError) as error:
+        parser.error(str(error))
     args.output.mkdir(parents=True, exist_ok=True)
-    platform_name = "Windows-x64.zip" if os.name == "nt" else "Linux-x64.tar.gz"
-    filename = f"{NAME}-{platform_name}"
     with tempfile.TemporaryDirectory(prefix="nfshp2-package-") as temporary:
         work = Path(temporary)
         dist = work / "dist"
@@ -101,9 +107,14 @@ def main():
         env = {**os.environ, "PYTHONHASHSEED": "0", "SOURCE_DATE_EPOCH": "1735689600"}
         subprocess.run([*command, str(ROOT / "launcher/main.py")], check=True, env=env)
         stage = dist / NAME
+        # Keep desktop and offscreen QPA backends. Embedded/console and
+        # framebuffer backends are outside these desktop distributions.
+        for name in ("libqeglfs.so", "libqlinuxfb.so", "libqminimalegl.so", "libqvnc.so", "libqvkkhrdisplay.so"):
+            for plugin in stage.glob(f"_internal/**/platforms/{name}"):
+                plugin.unlink()
         stage_setup(stage, graphical=True)
         notices(stage)
-        target = "windows-x86_64" if os.name == "nt" else "linux-x86_64"
+        (stage / VERSION_FILE).write_text(metadata_text(metadata), encoding="utf-8")
         write_inventory(stage, work / "build" / NAME / "COLLECT-00.toc", target)
         output = args.output / filename
         # Write on the destination volume so the final rename is atomic.
