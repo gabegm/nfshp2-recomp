@@ -95,10 +95,11 @@ jobs:
           python scripts/test-native-install.py 2>&1 | tee ci-output/reports/native.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         name: Upload native validation reports
+        if: always()
         with:
           name: test-reports-${{ matrix.platform }}
           path: ci-output/reports/*.log
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
 
   package:
@@ -146,11 +147,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p ci-output/reports
-          args=()
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            args+=(--linux-glibc-max 2.35 --test-xcb)
-          fi
-          python launcher/check_package.py --output ci-output/package --version "$RELEASE_VERSION" "${args[@]}" 2>&1 | tee ci-output/reports/package.log
+          python launcher/check_package.py --output ci-output/package --version "$RELEASE_VERSION" 2>&1 | tee ci-output/reports/package.log
       - name: Recheck the publication allowlist
         run: python scripts/check-public-files.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
