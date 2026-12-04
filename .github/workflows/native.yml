@@ -31,7 +31,7 @@ jobs:
         include:
           - runner: ubuntu-24.04
             platform: linux-x86_64
-          - runner: windows-2025
+          - runner: windows-latest
             platform: windows-x86_64
     runs-on: ${{ matrix.runner }}
     defaults:
@@ -55,11 +55,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-19 libc++-19-dev libc++abi-19-dev cmake ninja-build libsdl2-dev libx11-dev libegl1 libopengl0 libxcb-cursor0
-          echo 'CXX=clang++-19' >> "$GITHUB_ENV"
+          echo 'CXX=clang-19' >> "$GITHUB_ENV"
       - if: runner.os == 'Linux'
         name: Verify Clang toolchain
         run: |
-          clang++-19 --version
+          clang-19 --version
 
           cat > /tmp/compiler-test.cpp <<'EOF'
           #include <format>
@@ -73,9 +73,8 @@ jobs:
           }
           EOF
 
-          clang++-19 \
+          clang-19 \
             -std=c++20 \
-            -stdlib=libc++ \
             /tmp/compiler-test.cpp \
             -o /tmp/compiler-test
 
@@ -111,7 +110,7 @@ jobs:
         include:
           - runner: ubuntu-22.04
             platform: linux-x86_64
-          - runner: windows-2025
+          - runner: windows-latest
             platform: windows-x86_64
     runs-on: ${{ matrix.runner }}
     defaults:
